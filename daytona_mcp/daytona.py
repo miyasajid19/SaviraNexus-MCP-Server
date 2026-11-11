@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from typing import Any, Protocol
+
+from .store import ProjectStore
+
+
+class DaytonaClient(Protocol):
+    async def get(self, sandbox_id: str) -> Any: ...
+    async def create(self) -> Any: ...
+
+
+class DaytonaManager:
+    """Keeps one persistent Daytona sandbox association per project."""
+
+    def __init__(self, store: ProjectStore, client: DaytonaClient | None = None):
+        self.store = store
+        self._client = client
+        self._project_locks: dict[str, asyncio.Lock] = {}
+
+    async def client(self) -> DaytonaClient:
+        if self._client is None:
+            try:
+                from daytona import AsyncDaytona
+            except ImportError as exc:
+                raise RuntimeError("Install Daytona support with `uv sync --extra daytona`.") from exc
+            # Keep one async SDK client alive for this server process; `close()` is
+            # called from the service shutdown hook.
+            self._client = AsyncDaytona()
+        return self._client
+
+    async def get_project_sandbox(self, project_id: str, *, create: bool = True) -> tuple[Any, str]:
+        lock = self._project_locks.setdefault(project_id, asyncio.Lock())
+        async with lock:
+            return await self._get_project_sandbox(project_id, create=create)
+
+    async def _get_project_sandbox(self, project_id: str, *, create: bool) -> tuple[Any, str]:
+        project = self.store.get_project(project_id)
+        if project is None:
+            raise KeyError(f"Unknown project_id: {project_id}")
+        client = await self.client()
+        if project["sandbox_id"]:
+            sandbox = await client.get(project["sandbox_id"])
+            state = str(getattr(sandbox, "state", "")).casefold()
+            if state not in {"started", "running", "active"}:
+                await sandbox.start()
+            workspace = project["workspace_path"]
+            if not workspace:
+                workspace = await self._ensure_project_directory(project, sandbox)
+            return sandbox, workspace
+        if not create:
+            raise ValueError("This project has no Daytona sandbox yet. Call open_project first.")
+        sandbox = await client.create()
+        workspace = await self._ensure_project_directory(project, sandbox)
+        self.store.set_sandbox(project_id, sandbox.id, workspace)
+        return sandbox, workspace
+
+    async def _ensure_project_directory(self, project: dict, sandbox: Any) -> str:
+        work_dir = await sandbox.get_work_dir()
+        slug = "".join(c.lower() if c.isalnum() or c in "-_." else "-" for c in project["project_id"])
+        slug = slug.strip("-.") or "project"
+        projects = self.store.list_projects()
+
+        def project_slug(project_id: str) -> str:
+            value = "".join(c.lower() if c.isalnum() or c in "-_." else "-" for c in project_id)
+            return value.strip("-.") or "project"
+
+        collides = sum(project_slug(item["project_id"]) == slug for item in projects) > 1
+        parent = f"{work_dir.rstrip('/')}/projects"
+        entries = await sandbox.fs.list_files(work_dir)
+        if not any(str(getattr(entry, "path", "")).rstrip("/") == parent for entry in entries):
+            await sandbox.fs.create_folder(parent, "755")
+        root = f"{parent}/{slug}"
+        entries = await sandbox.fs.list_files(parent)
+        root_exists = any(str(getattr(entry, "path", "")).rstrip("/") == root for entry in entries)
+        root_owned_by_project = any(item.get("workspace_path") == root for item in projects)
+        if collides or (root_exists and not root_owned_by_project):
+            suffix = hashlib.sha256(project["project_id"].encode("utf-8")).hexdigest()[:12]
+            slug = f"{slug[:60]}-{suffix}"
+            root = f"{parent}/{slug}"
+            entries = await sandbox.fs.list_files(parent)
+        if not any(str(getattr(entry, "path", "")).rstrip("/") == root for entry in entries):
+            await sandbox.fs.create_folder(root, "755")
+        elif not (await sandbox.fs.get_file_info(root)).is_dir:
+            raise ValueError("The project workspace path already exists as a file.")
+        return root
+
+    async def start_project(self, project_id: str) -> dict:
+        sandbox, workspace = await self.get_project_sandbox(project_id)
+        return {"project_id": project_id, "sandbox_id": sandbox.id,
+                "sandbox_state": str(getattr(sandbox, "state", "started")), "workspace_path": workspace}
+
+    async def stop_project(self, project_id: str) -> dict:
+        project = self.store.get_project(project_id)
+        if project is None:
+            raise KeyError(f"Unknown project_id: {project_id}")
+        if not project["sandbox_id"]:
+            return {"project_id": project_id, "sandbox_id": None, "status": "not_created"}
+        client = await self.client()
+        sandbox = await client.get(project["sandbox_id"])
+        await sandbox.stop()
+        return {"project_id": project_id, "sandbox_id": sandbox.id, "status": "stopped"}
+
+    async def restart_project(self, project_id: str) -> dict:
+        await self.stop_project(project_id)
+        return await self.start_project(project_id)
+
+    async def close(self) -> None:
+        try:
+            close = getattr(self._client, "close", None)
+            if close:
+                await close()
+        finally:
+            self.store.close()

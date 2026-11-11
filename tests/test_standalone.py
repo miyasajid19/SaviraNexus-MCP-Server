@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import pytest
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from daytona_mcp.daytona import DaytonaManager
+from daytona_mcp.github_app import GitHubApp, parse_github_repository
+from daytona_mcp.server import WorkspaceRuntime, create_server
+from daytona_mcp.store import ProjectStore
+from daytona_mcp.workspace import SandboxWorkspace
+
+
+class FakeInfo:
+    def __init__(self, size=0, is_dir=False):
+        self.size, self.is_dir = size, is_dir
+
+
+class FakeFS:
+    def __init__(self):
+        self.files = {}
+        self.dirs = set()
+
+    async def list_files(self, path, depth=None):
+        prefix = path.rstrip("/") + "/"
+        items = []
+        for name in [*self.files, *self.dirs]:
+            level = name[len(prefix):].count("/") + 1 if name.startswith(prefix) else 999
+            if name.startswith(prefix) and (depth is None and level == 1 or depth is not None and level <= depth):
+                items.append(type("Entry", (), {"name": name.rsplit("/", 1)[-1], "path": name,
+                                                  "is_dir": name in self.dirs})())
+        return items
+
+    async def get_file_info(self, path):
+        if path in self.files:
+            return FakeInfo(len(self.files[path]))
+        if path in self.dirs:
+            return FakeInfo(is_dir=True)
+        raise FileNotFoundError(path)
+
+    async def download_file(self, path):
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return self.files[path]
+
+    async def upload_file(self, data, path):
+        self.files[path] = data
+
+    async def create_folder(self, path, mode):
+        self.dirs.add(path)
+
+
+class FakeSandbox:
+    def __init__(self):
+        self.id, self.state = "sbx-1", "started"
+        self.fs = FakeFS()
+        self.process = self
+        self.calls = []
+
+    async def get_work_dir(self):
+        return "/home/daytona"
+
+    async def start(self):
+        self.state = "started"
+
+    async def stop(self):
+        self.state = "stopped"
+
+    async def exec(self, command, cwd=None, timeout=None):
+        self.calls.append((command, cwd, timeout))
+        return type("Result", (), {"exit_code": 0, "result": "ok"})()
+
+
+class FakeClient:
+    def __init__(self):
+        self.sandbox = FakeSandbox()
+        self.created = 0
+
+    async def create(self):
+        self.created += 1
+        return self.sandbox
+
+    async def get(self, _sandbox_id):
+        return self.sandbox
+
+
+@pytest.mark.asyncio
+async def test_workspace_edit_read_search_and_secret_guard():
+    fs = FakeFS()
+    fs.dirs.add("/workspace")
+    ws = SandboxWorkspace(type("Sandbox", (), {"fs": fs})(), "/workspace")
+    await ws.write_file("src/app.py", "one\ntwo\n")
+    await ws.edit_file_lines("src/app.py", 2, 2, "changed")
+    assert (await ws.read_file("src/app.py", 2, 2))["content"] == "changed"
+    assert await ws.search_files("*.py", "changed") == [{"path": "src/app.py", "name": "app.py"}]
+    with pytest.raises(PermissionError):
+        await ws.read_file(".env")
+    with pytest.raises(ValueError):
+        await ws.write_file("../outside", "no")
+
+
+@pytest.mark.asyncio
+async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path):
+    store = ProjectStore(tmp_path / "daytona.db")
+    store.create_project("voice", "Voice AI")
+    fake = FakeClient()
+    manager = DaytonaManager(store, fake)
+    sandbox, root = await manager.get_project_sandbox("voice")
+    assert sandbox.id == "sbx-1"
+    assert root.endswith("/projects/voice")
+    assert store.get_project("voice")["sandbox_id"] == "sbx-1"
+    again, _ = await manager.get_project_sandbox("voice")
+    assert again.id == sandbox.id and fake.created == 1
+
+
+@pytest.mark.asyncio
+async def test_runtime_command_executes_in_sandbox_project_root(tmp_path):
+    store = ProjectStore(tmp_path / "daytona.db")
+    store.create_project("demo", "Demo")
+    client = FakeClient()
+    manager = DaytonaManager(store, client)
+    _, path = await manager.get_project_sandbox("demo")
+    result = await client.sandbox.exec("python -V", cwd=path, timeout=20)
+    assert result.exit_code == 0
+    assert client.sandbox.calls == [("python -V", path, 20)]
+
+
+def test_create_server_exposes_standalone_tools(tmp_path):
+    mcp, store, _runtime = create_server(str(tmp_path / "db.sqlite"))
+    assert store.list_projects() == []
+    assert mcp.name == "Daytona MCP"
+
+
+@pytest.mark.asyncio
+async def test_github_app_mints_token_scoped_to_allowlisted_repo():
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption()).decode()
+    seen = {}
+
+    async def respond(request):
+        import json
+        seen["auth"] = request.headers["Authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(201, json={"token": "ephemeral-test-token"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        app = GitHubApp(app_id="123", installation_id="456", private_key=pem,
+                        allowed_repositories="acme/private-repo", http_client=http)
+        token = await app.repo_token("Acme/Private-Repo", write_contents=True)
+    assert token == "ephemeral-test-token"
+    assert seen["auth"].startswith("Bearer ")
+    assert seen["body"] == {"repositories": ["private-repo"],
+                            "permissions": {"contents": "write", "pull_requests": "read"}}
+
+
+def test_github_repository_allowlist_and_embedded_credentials_checks():
+    assert parse_github_repository("https://github.com/Acme/private-repo.git") == "acme/private-repo"
+    assert parse_github_repository("git@github.com:Acme/private-repo.git") == "acme/private-repo"
+    with pytest.raises(ValueError, match="credentials"):
+        parse_github_repository("https://user:token@github.com/acme/private-repo.git")
+    app = GitHubApp(app_id="1", installation_id="2", private_key="irrelevant",
+                    allowed_repositories="acme/allowed")
+    with pytest.raises(PermissionError):
+        app.authorize_repository("acme/other")
+
