@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 import re
 import time
-from typing import Any
 from pathlib import PurePosixPath
+from typing import Any
 
 import httpx
 import jwt
@@ -47,7 +47,7 @@ class GitHubApp:
 
     async def installation_token(self, repository: str, permissions: dict[str, str]) -> str:
         normalized = self.authorize_repository(repository)
-        owner, name = normalized.split("/", 1)
+        _, name = normalized.split("/", 1)
         url = f"https://api.github.com/app/installations/{self.installation_id}/access_tokens"
         payload = {"repositories": [name], "permissions": permissions}
         headers = {"Authorization": f"Bearer {self._app_jwt()}",
@@ -110,7 +110,7 @@ def validate_git_branch(branch: str) -> str:
     if not isinstance(branch, str) or not branch or len(branch) > 240:
         raise ValueError("branch must contain 1 to 240 characters")
     invalid = set(" ~^:?*[\\")
-    if (branch.startswith("-") or branch.startswith("/") or branch.endswith(("/", "."))
+    if (branch.startswith(("-", "/")) or branch.endswith(("/", "."))
             or ".." in branch or "@{" in branch or branch == "@"
             or any(ord(char) < 32 or ord(char) == 127 or char in invalid for char in branch)):
         raise ValueError("branch is not a valid Git branch name")

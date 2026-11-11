@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 
 class ProjectStore:
@@ -90,6 +90,15 @@ class ProjectStore:
         with self._connection() as db:
             cursor = db.execute("UPDATE projects SET sandbox_id=?,workspace_path=?,updated_at=CURRENT_TIMESTAMP "
                                 "WHERE project_id=?", (sandbox_id, workspace_path, project_id))
+            if cursor.rowcount != 1:
+                raise KeyError(project_id)
+
+    def clear_sandbox(self, project_id: str) -> None:
+        """Clear a deleted sandbox association so the next open creates a fresh sandbox."""
+        with self._connection() as db:
+            cursor = db.execute(
+                "UPDATE projects SET sandbox_id=NULL,workspace_path=NULL,repository_initialized=0,"
+                "updated_at=CURRENT_TIMESTAMP WHERE project_id=?", (project_id,))
             if cursor.rowcount != 1:
                 raise KeyError(project_id)
 

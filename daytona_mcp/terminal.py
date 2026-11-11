@@ -95,7 +95,7 @@ class DaytonaTerminal:
                 record.stderr = full_stderr[-self.max_output_chars:]
                 record.stdout_bytes_total = len(full_stdout.encode("utf-8"))
                 record.stderr_bytes_total = len(full_stderr.encode("utf-8"))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - SDK transport errors are reported through command state
                 record.error = f"Could not fetch final command output ({type(exc).__name__})."
         return self._view(record)
 
@@ -103,6 +103,15 @@ class DaytonaTerminal:
         task = asyncio.create_task(coroutine)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def close(self) -> None:
+        """Cancel output/status watchers without terminating sandbox commands."""
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
 
     async def _follow_logs(self, sandbox: Any, terminal: TerminalSession, record: CommandRecord) -> None:
         def add_stdout(chunk: str) -> None:
@@ -119,7 +128,7 @@ class DaytonaTerminal:
             )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - SDK transport errors are reported through command state
             record.error = f"Output stream interrupted ({type(exc).__name__}); status polling continues."
 
     async def _watch_status(self, sandbox: Any, terminal: TerminalSession, record: CommandRecord) -> None:
@@ -135,7 +144,7 @@ class DaytonaTerminal:
                     return
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - SDK transport errors are reported through command state
                 record.error = f"Could not refresh command status ({type(exc).__name__}); retrying."
             await asyncio.sleep(1.0)
 

@@ -5,7 +5,6 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
-
 _SECRET_NAMES = {".netrc", ".ssh", "id_rsa", "id_ed25519", "credentials", "credentials.json"}
 _MAX_READ_BYTES = 2_000_000
 
@@ -109,7 +108,7 @@ class SandboxWorkspace:
         return {"path": path, "bytes_written": len(content.encode("utf-8")), "mode": mode}
 
     async def create_directory(self, path: str) -> dict[str, Any]:
-        target = await self._ensure_directory(path)
+        await self._ensure_directory(path)
         return {"path": path, "created": True}
 
     async def replace_text(self, path: str, old_text: str, new_text: str,

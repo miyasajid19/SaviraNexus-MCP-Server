@@ -13,6 +13,11 @@ A standalone FastMCP server that works on projects inside persistent Daytona san
 - Clone public GitHub repositories by default; clone private GitHub repositories when the optional GitHub App integration is configured.
 - Create Git branches, commit selected files and push, push an existing branch, open pull requests, and merge a pull request explicitly.
 - Run terminal commands and scripts inside the selected Daytona sandbox.
+- Manage Daytona sandbox state, snapshots, resources, detached forks, and sandbox creation from images.
+- Open multiple interactive PTYs, discover listening ports, create expiring signed previews, read process logs, and retrieve CPU/memory/disk metrics.
+- Use Daytona LSP completions and symbol queries, run common tests/linters/type checks/builds, and request computer-use screenshots or input when the sandbox has a running desktop service.
+- Create/list/delete Daytona volumes and managed secrets; mount existing volumes when creating a new sandbox; redact environment values in tool responses.
+- Inspect, set up, run, test, debug, review, preview, and clean up projects through structured workflow tools.
 - Store project-to-sandbox IDs durably in SQLite for single-instance development.
 - Run without client authentication for easy local/tunnel connections.
 
@@ -81,6 +86,51 @@ Endpoint: `http://127.0.0.1:8432/mcp` for local development. Production deployme
 5. Stop the sandbox with `stop_project_sandbox` when finished; filesystem state persists in Daytona
 
 For command monitoring, call `open_terminal_session` or run `execute_command`; the command starts asynchronously and its panel polls output from Daytona. The same command state and output are available through `list_terminal_sessions`, `get_process_status`, `get_process_output`, and `get_process_result`; `terminate_process` sends an interrupt. For visual file review, use `propose_file_edit` or `propose_file_changes`; the source files remain unchanged until accepted. `apply_file_changes` applies immediately but leaves guarded Revert actions in the diff panel. The panels include per-file accept/reject, bulk accept/reject, and revert controls.
+
+## Tool catalog
+
+The original **40 registered tools** remain available. The server also registers these tool groups:
+
+`TOOL_REFERENCE.md` contains the description and complete JSON input schema for every registered tool, generated from the current FastMCP registration. The machine-readable MCP schema remains authoritative.
+
+| Group | Tools |
+|---|---|
+| Sandbox lifecycle | `get_sandbox_info`, `get_sandbox_state`, `get_sandbox_resources`, `list_sandboxes`, `pause_sandbox`, `resume_sandbox`, `fork_sandbox`, `resize_sandbox`, `delete_sandbox` |
+| Snapshots | `create_snapshot`, `list_snapshots`, `get_snapshot`, `get_snapshot_status`, `restore_snapshot`, `delete_snapshot` |
+| Interactive terminals | `create_pty`, `send_pty_input`, `get_pty_output`, `resize_pty`, `close_pty`, `list_active_pty_sessions` |
+| Ports and preview | `list_ports`, `expose_port`, `get_preview_url`, `get_port_status`, `close_port`, `get_application_preview` |
+| Logs and metrics | `stream_logs`, `get_sandbox_logs`, `get_application_logs`, `get_resource_usage`, `get_cpu_usage`, `get_memory_usage`, `get_disk_usage`, `get_network_usage` |
+| LSP | `lsp_initialize`, `lsp_completion`, `lsp_document_symbols`, `lsp_workspace_symbols`, `lsp_shutdown`, `lsp_hover`, `lsp_definition`, `lsp_references`, `lsp_diagnostics`, `lsp_code_actions` |
+| Validation | `run_tests`, `run_linter`, `run_type_checker`, `run_build`, `get_test_results`, `get_build_results`, `analyze_test_failures` |
+| Volumes and secrets | `create_volume`, `list_volumes`, `get_volume`, `mount_volume`, `unmount_volume`, `delete_volume`, `get_volume_usage`, `set_environment_variables`, `get_environment_variables`, `delete_environment_variable`, `create_secret`, `list_secrets`, `delete_secret` |
+| Images and resources | `build_image`, `list_images`, `get_image`, `create_sandbox_from_image`, `configure_resources`, `configure_gpu`, `configure_region` |
+| Computer use | `computer_screenshot`, `computer_click`, `computer_type`, `computer_keypress`, `computer_scroll`, `computer_get_screen_size` |
+| Project workflows | `inspect_project`, `analyze_project_structure`, `setup_project`, `run_project`, `debug_project`, `test_project`, `review_changes`, `deploy_preview`, `cleanup_project` |
+
+Lifecycle and infrastructure tools that delete resources require an exact confirmation value. `delete_sandbox` refuses while tracked commands are active and clears the project association only after Daytona confirms deletion. `delete_volume` requires the exact volume name. Environment variable values are always redacted; managed secrets return metadata only.
+
+Examples:
+
+```text
+open_project(project_id="demo")
+create_pty(workspace_session="…", cwd=".", rows=30, cols=100)
+send_pty_input(workspace_session="…", pty_id="…", data="python -i\n")
+create_snapshot(workspace_session="…", name="demo-checkpoint")
+run_tests(workspace_session="…")
+get_resource_usage(workspace_session="…")
+```
+
+## SDK limitations
+
+- `restore_snapshot` creates a **new detached sandbox** from a matching snapshot. The SDK does not replace a project's current sandbox in place.
+- Daytona supports live volume create/list/get/delete and volume attachment through `VolumeMount` **when creating a sandbox**. The installed SDK has no live mount/unmount operation; `mount_volume` and `unmount_volume` report this limitation. `get_volume_usage` is a `du` estimate for a sandbox path, not provider quota usage.
+- The SDK has no image registry list/get endpoints. `build_image` creates a Daytona snapshot from a base image and build commands; snapshots are the exposed build artifact.
+- LSP support in the installed SDK includes startup, completion, document symbols, and workspace/sandbox symbol search. Hover, definition, references, diagnostics, and code actions return an explicit unsupported response.
+- Port discovery uses `ss -ltnH` inside the sandbox. It may be unavailable in a custom image. Signed preview URLs expire after one hour and can be revoked. The URL itself is a bearer link, so treat it as private and avoid sharing it with untrusted people.
+- Daytona metrics include CPU, memory, and disk. The installed metrics model contains no network counters; `get_network_usage` reports unavailable.
+- Computer tools work only when Daytona's computer-use service is running. The screenshot tool returns an MCP image; these tools do not create a GUI. Coordinates are checked against display dimensions when Daytona reports them.
+- Test framework detection is heuristic. Caller-supplied commands run as provided inside the sandbox. These tools do not edit source code; arbitrary terminal commands remain available through `execute_command`.
+- Added PTY buffers, LSP handles, validation history, and preview tokens are process-local. Run one MCP instance or use session affinity; a server restart loses those records while Daytona resources may continue running.
 
 ## Tests
 

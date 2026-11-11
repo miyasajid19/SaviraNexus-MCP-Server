@@ -12,14 +12,18 @@ from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.server.lifespan import lifespan as fastmcp_lifespan
 from fastmcp.tools.base import ToolResult
 
+from .advanced import register_advanced_tools
 from .daytona import DaytonaManager
 from .edits import FileEditStore
-from .github_app import (GitHubApp, parse_github_repository, validate_commit_paths,
-                         validate_git_branch)
+from .github_app import (
+    GitHubApp,
+    parse_github_repository,
+    validate_commit_paths,
+    validate_git_branch,
+)
 from .store import ProjectStore
 from .terminal import DaytonaTerminal
 from .workspace import SandboxWorkspace
-
 
 _FILE_DIFF_URI = "ui://daytona-mcp/file-diff-v1.html"
 _TERMINAL_URI = "ui://daytona-mcp/terminal-manager-v1.html"
@@ -64,13 +68,18 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
     github = github_app or GitHubApp()
     edits = FileEditStore()
     terminal = DaytonaTerminal()
+    advanced_cleanup = None
 
     @fastmcp_lifespan
     async def lifespan(_server):
         try:
             yield {}
         finally:
-            await daytona.close()
+            try:
+                if advanced_cleanup:
+                    await advanced_cleanup()
+            finally:
+                await daytona.close()
 
     mcp = FastMCP("Daytona MCP", lifespan=lifespan)
 
@@ -127,7 +136,7 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
                             url=f"https://github.com/{repo}.git", path=session.path,
                             branch=project["default_branch"], **credentials,
                         )
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - normalize SDK failures and suppress credential details
                         raise RuntimeError(f"Repository clone failed in Daytona ({type(exc).__name__}); credential details were suppressed.") from None
                     store.mark_repository_initialized(project_id)
                 return {"project_id": project_id, "workspace_session": token,
@@ -326,6 +335,7 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
 
     @mcp.tool(app=_FILE_APP)
     async def get_file_change_set(workspace_session: str, change_set_id: str) -> ToolResult:
+        """Retrieve all proposed file changes and their current resolution states."""
         runtime.get(workspace_session)
         view = edits.get_set(workspace_session, change_set_id)
         return ToolResult(content="Retrieved change set.", structured_content={**view, "workspace_session": workspace_session},
@@ -333,36 +343,43 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def accept_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
+        """Apply one pending file edit after verifying the source file has not changed."""
         s = runtime.get(workspace_session)
         return await edits.accept(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def reject_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
+        """Reject one pending file edit without changing the project file."""
         runtime.get(workspace_session)
         return edits.reject(workspace_session, change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def revert_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
+        """Safely undo one accepted file edit if its applied content is still present."""
         s = runtime.get(workspace_session)
         return await edits.revert(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def accept_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
+        """Accept each pending change in a multi-file change set."""
         s = runtime.get(workspace_session)
         return await edits.resolve_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id, True)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def reject_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
+        """Reject each pending change in a multi-file change set."""
         s = runtime.get(workspace_session)
         return await edits.resolve_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id, False)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def revert_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
+        """Safely undo accepted changes in a multi-file change set."""
         s = runtime.get(workspace_session)
         return await edits.revert_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id)
 
     @mcp.tool(app=_FILE_APP)
     async def get_file_diff(workspace_session: str, change_id: str) -> ToolResult:
+        """Retrieve one proposed file change and render its diff review panel."""
         runtime.get(workspace_session)
         view = edits.get(workspace_session, change_id)
         return ToolResult(content=f"Retrieved diff for {view['path']}.",
@@ -438,7 +455,7 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
         try:
             await s.sandbox.git.push(s.path, username="x-access-token", password=token,
                                      branch=branch, set_upstream=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - normalize SDK failures and suppress credential details
             raise RuntimeError(f"GitHub push failed in Daytona ({type(exc).__name__}); credential details were suppressed.") from None
         return {"repository": repo, "branch": branch or "", "commit_sha": getattr(commit, "sha", "")}
 
@@ -458,7 +475,7 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
         try:
             await s.sandbox.git.push(s.path, username="x-access-token", password=token,
                                      branch=target_branch, set_upstream=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - normalize SDK failures and suppress credential details
             raise RuntimeError(f"GitHub push failed in Daytona ({type(exc).__name__}); credential details were suppressed.") from None
         return {"repository": repo, "branch": target_branch, "status": "pushed"}
 
@@ -501,4 +518,5 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
         return {"repository": repo, "pull_number": pull_number, "merged": result.get("merged", False),
                 "message": result.get("message"), "sha": result.get("sha")}
 
+    advanced_cleanup = register_advanced_tools(mcp, daytona, runtime, terminal)
     return mcp, store, runtime

@@ -49,7 +49,7 @@ class FileEditStore:
         prepared, seen, total_bytes = [], set(), 0
         for item in changes:
             if not isinstance(item, dict):
-                raise ValueError("Each change must be an object")
+                raise TypeError("Each change must be an object")
             op, path = item.get("operation", "modify"), item.get("path")
             if op not in {"create", "modify", "delete"} or not isinstance(path, str) or not path.strip():
                 raise ValueError("Each change needs a relative path and create, modify, or delete operation")
@@ -170,7 +170,7 @@ class FileEditStore:
                 view = (await self.accept(session, workspace, cid) if accept
                         else self.reject(session, cid))
                 results.append({"change_id": cid, "status": view["status"], "path": view["path"]})
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - return per-file outcome for a multi-file operation
                 results.append({"change_id": cid, "status": "error", "error": str(exc)})
         return {**self._view_set(change_set_id), "results": results}
 
@@ -184,7 +184,7 @@ class FileEditStore:
             try:
                 view = await self.revert(session, workspace, cid)
                 results.append({"change_id": cid, "status": view["status"], "path": view["path"]})
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - return per-file outcome for a multi-file operation
                 results.append({"change_id": cid, "status": "error", "error": str(exc)})
         return {**self._view_set(change_set_id), "results": results, "mode": "undo"}
 
