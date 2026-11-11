@@ -70,7 +70,7 @@ uv run python server.py
 
 Endpoint: `http://127.0.0.1:8432/mcp` for local development. Production deployment must use HTTPS and a durable database. No Daytona sandbox is created at server startup.
 
-**Deployment limit:** workspace sessions, pending diff proposals, and terminal command records are in memory, while project-to-sandbox IDs use SQLite. Horizon can scale deployments to zero, so this server is not yet reliable across restarts or multiple instances unless its database is on durable storage; even then, the in-memory session state is lost. Move project and runtime state to shared durable storage before relying on this for production work.
+**Deployment limit:** Horizon defaults `DAYTONA_MCP_DATABASE` to `:memory:` because its application directory may be read-only. Project-to-sandbox mappings, workspace sessions, pending diff proposals, and terminal command records are therefore lost when the process restarts or scales to zero. The Daytona sandboxes themselves persist, but the MCP may need projects registered again and can create duplicate sandboxes. Configure durable database storage before relying on Horizon for ongoing production work; SQLite on an ephemeral container path does not provide that durability.
 
 ## Usage
 

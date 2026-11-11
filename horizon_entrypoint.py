@@ -15,7 +15,9 @@ if os.environ.get("DAYTONA_MCP_HORIZON_AUTH_ENABLED", "").strip().lower() != "tr
     )
 
 project_dir = Path(__file__).resolve().parent
-database = os.environ.get("DAYTONA_MCP_DATABASE", "./data/daytona-mcp.sqlite3")
+# Horizon's application directory can be read-only. Use in-memory storage by
+# default there; self-hosted server.py keeps its local SQLite default.
+database = os.environ.get("DAYTONA_MCP_DATABASE", ":memory:")
 if database != ":memory:":
     database_path = Path(database)
     if not database_path.is_absolute():
