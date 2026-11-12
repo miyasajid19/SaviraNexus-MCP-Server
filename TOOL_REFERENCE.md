@@ -1,6 +1,6 @@
 # Daytona MCP Tool Reference
 
-Generated from FastMCP registrations (140 tools). The MCP `tools/list` response is authoritative for machine-readable schemas.
+Generated from FastMCP registrations (143 tools). The MCP `tools/list` response is authoritative for machine-readable schemas.
 
 ## `list_projects`
 
@@ -4200,6 +4200,60 @@ Stop or delete project sandbox; deletion requires exact sandbox ID confirmation.
     "workspace_session",
     "action"
   ],
+  "type": "object"
+}
+```
+
+## `clone_repository`
+
+Clone or verify the repository registered to this project, without overwriting workspace files.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "workspace_session": {"type": "string"}
+  },
+  "required": ["workspace_session"],
+  "type": "object"
+}
+```
+
+## `check_github_repository_access`
+
+Check whether the running MCP process can authenticate to the project's registered GitHub repository. Never returns credentials.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "workspace_session": {"type": "string"}
+  },
+  "required": ["workspace_session"],
+  "type": "object"
+}
+```
+
+## `fork_github_repository`
+
+Request a GitHub fork of the repository registered to this project. Fork creation is asynchronous.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "default_branch_only": {"default": false, "type": "boolean"},
+    "name": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null},
+    "organization": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null},
+    "workspace_session": {"type": "string"}
+  },
+  "required": ["workspace_session"],
   "type": "object"
 }
 ```

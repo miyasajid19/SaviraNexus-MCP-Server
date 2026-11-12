@@ -93,6 +93,13 @@ class ProjectStore:
             if cursor.rowcount != 1:
                 raise KeyError(project_id)
 
+    def set_workspace_path(self, project_id: str, workspace_path: str) -> None:
+        with self._connection() as db:
+            cursor = db.execute("UPDATE projects SET workspace_path=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                                (workspace_path, project_id))
+            if cursor.rowcount != 1:
+                raise KeyError(project_id)
+
     def clear_sandbox(self, project_id: str) -> None:
         """Clear a deleted sandbox association so the next open creates a fresh sandbox."""
         with self._connection() as db:

@@ -42,14 +42,25 @@ class DaytonaManager:
             raise KeyError(f"Unknown project_id: {project_id}")
         client = await self.client()
         if project["sandbox_id"]:
-            sandbox = await client.get(project["sandbox_id"])
-            state = str(getattr(sandbox, "state", "")).casefold()
-            if state not in {"started", "running", "active"}:
-                await sandbox.start()
-            workspace = project["workspace_path"]
-            if not workspace:
-                workspace = await self._ensure_project_directory(project, sandbox)
-            return sandbox, workspace
+            try:
+                sandbox = await client.get(project["sandbox_id"])
+            except Exception as exc:  # Recover only when Daytona explicitly says the sandbox is gone.
+                if getattr(exc, "status_code", None) != 404 and type(exc).__name__ != "DaytonaNotFoundError":
+                    raise
+                # The remote sandbox has already been deleted, so its filesystem cannot be recovered.
+                # Clear only its stale association, then let the normal create path provision a fresh sandbox.
+                self.store.clear_sandbox(project_id)
+                project = self.store.get_project(project_id)
+                if project is None:
+                    raise KeyError(f"Unknown project_id: {project_id}")
+            else:
+                state = str(getattr(sandbox, "state", "")).casefold()
+                if state not in {"started", "running", "active"}:
+                    await sandbox.start()
+                workspace = project["workspace_path"]
+                if not workspace:
+                    workspace = await self._ensure_project_directory(project, sandbox)
+                return sandbox, workspace
         if not create:
             raise ValueError("This project has no Daytona sandbox yet. Call open_project first.")
         sandbox = await client.create()

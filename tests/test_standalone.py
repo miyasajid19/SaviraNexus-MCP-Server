@@ -56,6 +56,7 @@ class FakeSandbox:
     def __init__(self):
         self.id, self.state = "sbx-1", "started"
         self.fs = FakeFS()
+        self.git = FakeGit(self)
         self.process = self
         self.calls = []
 
@@ -71,6 +72,27 @@ class FakeSandbox:
     async def exec(self, command, cwd=None, timeout=None):
         self.calls.append((command, cwd, timeout))
         return type("Result", (), {"exit_code": 0, "result": "ok"})()
+
+
+class FakeGit:
+    def __init__(self, sandbox):
+        self.sandbox = sandbox
+        self.checkouts = {}
+        self.clone_calls = []
+
+    async def status(self, path):
+        if path not in self.checkouts:
+            raise RuntimeError("not a git repository")
+        return type("Status", (), {"current_branch": self.checkouts[path]["branch"]})()
+
+    async def remote_get(self, path, name):
+        return self.checkouts[path]["origin"] if name == "origin" and path in self.checkouts else None
+
+    async def clone(self, url, path, branch=None, username=None, password=None):
+        self.clone_calls.append({"url": url, "path": path, "branch": branch,
+                                 "username": username, "authenticated": bool(password)})
+        self.checkouts[path] = {"origin": url, "branch": branch or "main"}
+        self.sandbox.fs.files[f"{path}/README.md"] = b"repo"
 
 
 class FakeClient:
@@ -116,6 +138,71 @@ async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path):
+    class MissingSandboxError(Exception):
+        status_code = 404
+
+    class StaleClient(FakeClient):
+        async def get(self, _sandbox_id):
+            raise MissingSandboxError("sandbox not found")
+
+    store = ProjectStore(tmp_path / "stale.db")
+    store.create_project("demo", "Demo", "https://github.com/acme/demo.git")
+    store.set_sandbox("demo", "deleted-sandbox", "/old/workspace")
+    store.mark_repository_initialized("demo")
+    client = StaleClient()
+    manager = DaytonaManager(store, client)
+
+    sandbox, workspace = await manager.get_project_sandbox("demo")
+
+    project = store.get_project("demo")
+    assert sandbox.id == "sbx-1"
+    assert client.created == 1
+    assert workspace.endswith("/projects/demo")
+    assert project["sandbox_id"] == "sbx-1"
+    assert project["repository_initialized"] == 0
+
+
+@pytest.mark.asyncio
+async def test_open_project_clones_private_repo_into_safe_subdirectory_and_reports_access(tmp_path):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption()).decode()
+
+    async def respond(request):
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "ephemeral-test-token"})
+        return httpx.Response(200, json={"full_name": "acme/private-repo", "private": True,
+                                         "default_branch": "main"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        github = GitHubApp(app_id="123", installation_id="456", private_key=pem,
+                           allowed_repositories="acme/private-repo", http_client=http)
+        store = ProjectStore(tmp_path / "clone.db")
+        store.create_project("demo", "Demo", "https://github.com/acme/private-repo.git")
+        client = FakeClient()
+        manager = DaytonaManager(store, client)
+        _, root = await manager.get_project_sandbox("demo")
+        client.sandbox.fs.files[f"{root}/scaffold.py"] = b"preserve me"
+        mcp, _store, _runtime = create_server(str(tmp_path / "unused.db"), manager=manager,
+                                               github_app=github)
+
+        result = await (await mcp.get_tool("open_project")).fn("demo")
+        access = await (await mcp.get_tool("check_github_repository_access")).fn(result["workspace_session"])
+
+    repo_path = f"{root}/repository"
+    assert result["repository"]["verified"] is True
+    assert result["repository"]["cloned_now"] is True
+    assert result["workspace_path"] == repo_path
+    assert client.sandbox.fs.files[f"{root}/scaffold.py"] == b"preserve me"
+    assert client.sandbox.fs.files[f"{repo_path}/README.md"] == b"repo"
+    assert client.sandbox.git.clone_calls[0]["username"] == "x-access-token"
+    assert client.sandbox.git.clone_calls[0]["authenticated"] is True
+    assert access["authenticated"] is True
+    assert access["private"] is True
+
+
+@pytest.mark.asyncio
 async def test_runtime_command_executes_in_sandbox_project_root(tmp_path):
     store = ProjectStore(tmp_path / "daytona.db")
     store.create_project("demo", "Demo")
@@ -143,7 +230,7 @@ async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(
         "nexus_register_task", "nexus_create_ticket", "nexus_get_ticket",
         "nexus_get_task_control", "nexus_check_task_inbox", "nexus_reply_to_task_message",
     } <= names
-    assert len(tools) == 140
+    assert len(tools) == 143
     assert all(tool.description and isinstance(tool.parameters, dict) for tool in tools)
 
 
@@ -210,7 +297,30 @@ async def test_github_app_mints_token_scoped_to_allowlisted_repo():
     assert token == "ephemeral-test-token"
     assert seen["auth"].startswith("Bearer ")
     assert seen["body"] == {"repositories": ["private-repo"],
-                            "permissions": {"contents": "write", "pull_requests": "read"}}
+                            "permissions": {"contents": "write"}}
+
+
+@pytest.mark.asyncio
+async def test_github_app_requests_repository_creation_permission_for_fork():
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption()).decode()
+    seen = {}
+
+    async def respond(request):
+        import json
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(201, json={"token": "ephemeral-test-token"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        app = GitHubApp(app_id="123", installation_id="456", private_key=pem,
+                        allowed_repositories="acme/private-repo", http_client=http)
+        await app.repo_token("acme/private-repo", create_repositories=True)
+
+    assert seen["body"] == {
+        "repositories": ["private-repo"],
+        "permissions": {"contents": "read", "repository_creation": "write"},
+    }
 
 
 def test_github_repository_allowlist_and_embedded_credentials_checks():

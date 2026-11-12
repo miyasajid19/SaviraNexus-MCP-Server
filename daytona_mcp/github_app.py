@@ -67,9 +67,13 @@ class GitHubApp:
         return token
 
     async def repo_token(self, repository: str, *, write_contents: bool = False,
-                         write_pull_requests: bool = False) -> str:
-        permissions = {"contents": "write" if write_contents else "read",
-                       "pull_requests": "write" if write_pull_requests else "read"}
+                         write_pull_requests: bool = False,
+                         create_repositories: bool = False) -> str:
+        permissions = {"contents": "write" if write_contents else "read"}
+        if write_pull_requests:
+            permissions["pull_requests"] = "write"
+        if create_repositories:
+            permissions["repository_creation"] = "write"
         return await self.installation_token(repository, permissions)
 
     async def api_request(self, method: str, url: str, token: str,

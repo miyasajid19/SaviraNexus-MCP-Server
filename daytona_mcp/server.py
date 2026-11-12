@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,6 +124,103 @@ def create_server(
             parse_github_repository(repo_url)
         return store.create_project(project_id, name, repo_url, default_branch)
 
+    async def ensure_repository_checkout(session: OpenWorkspace, project: dict[str, Any]) -> dict[str, Any]:
+        if not project or not project.get("repo_url"):
+            raise ValueError("This project has no registered repository. Create it with repo_url first.")
+        repo = parse_github_repository(project["repo_url"])
+
+        async def verify_checkout(path: str):
+            status = await session.sandbox.git.status(path)
+            origin = await session.sandbox.git.remote_get(path, "origin")
+            if not origin or parse_github_repository(origin) != repo:
+                raise ValueError("The checkout origin does not match the registered repository.")
+            return status
+
+        cloned_now = False
+        clone_path = session.path
+        try:
+            status = await verify_checkout(clone_path)
+        except Exception:  # noqa: BLE001 - verify by probing Git; preserve any existing workspace content
+            entries = await session.sandbox.fs.list_files(session.path)
+            if entries:
+                clone_path = session.path.rstrip("/") + "/repository"
+                repo_entry = next((entry for entry in entries
+                                   if str(getattr(entry, "path", "")).rstrip("/") == clone_path), None)
+                if repo_entry is not None and not getattr(repo_entry, "is_dir", False):
+                    raise RuntimeError("Cannot clone repository: a file named 'repository' already exists in the workspace.")
+                if repo_entry is None:
+                    await session.sandbox.fs.create_folder(clone_path, "755")
+                nested_entries = await session.sandbox.fs.list_files(clone_path)
+                if nested_entries:
+                    try:
+                        status = await verify_checkout(clone_path)
+                    except Exception:  # noqa: BLE001 - never overwrite files in a nested destination
+                        names = [str(getattr(entry, "name", "")) for entry in nested_entries[:12]]
+                        visible_names = ", ".join(name for name in names if name) or "existing files"
+                        raise RuntimeError(
+                            "The repository destination already contains files but is not a checkout of the "
+                            f"registered repository ({visible_names}). No files were changed."
+                        ) from None
+                    session.path = clone_path
+                    store.set_workspace_path(session.project_id, clone_path)
+                    store.mark_repository_initialized(session.project_id)
+                    return {"url": f"https://github.com/{repo}.git",
+                            "branch": getattr(status, "current_branch", project["default_branch"]),
+                            "verified": True, "cloned_now": False,
+                            "workspace_path": clone_path}
+
+            configured_fields = {
+                "GITHUB_APP_ID": bool(github.app_id),
+                "GITHUB_INSTALLATION_ID": bool(github.installation_id),
+                "GITHUB_APP_PRIVATE_KEY": bool(github.private_key),
+                "GITHUB_ALLOWED_REPOSITORIES": bool(github.allowed_repositories),
+            }
+            if not github.configured and any(configured_fields.values()):
+                missing = [name for name, present in configured_fields.items() if not present]
+                raise RuntimeError(
+                    "GitHub App configuration is incomplete in this running MCP process; "
+                    f"missing: {', '.join(missing)}. Restart or redeploy after setting these variables."
+                )
+
+            credentials = {}
+            if github.configured:
+                credentials = {"username": "x-access-token", "password": await github.repo_token(repo)}
+            try:
+                await session.sandbox.git.clone(
+                    url=f"https://github.com/{repo}.git", path=clone_path,
+                    branch=project["default_branch"], **credentials,
+                )
+            except Exception as exc:  # noqa: BLE001 - redact credentials while retaining useful provider diagnostics
+                details = str(exc)
+                for secret in (credentials.get("password"), credentials.get("username")):
+                    if secret:
+                        details = details.replace(secret, "[REDACTED]")
+                details = details.replace(project["repo_url"], f"https://github.com/{repo}.git")
+                if "could not read Username" in details and not credentials:
+                    details += " Configure all four GITHUB_* variables in the environment of this MCP deployment for private repositories."
+                raise RuntimeError(f"Daytona repository clone failed: {details[:800]}") from None
+
+            try:
+                status = await verify_checkout(clone_path)
+            except Exception as exc:  # noqa: BLE001 - a successful clone response is not proof of a usable checkout
+                raise RuntimeError(
+                    "Daytona returned from clone, but the repository checkout could not be verified "
+                    f"({type(exc).__name__}). Check the Daytona sandbox logs and workspace path."
+                ) from None
+            cloned_now = True
+
+        if clone_path != session.path:
+            session.path = clone_path
+            store.set_workspace_path(session.project_id, clone_path)
+        store.mark_repository_initialized(session.project_id)
+        return {
+            "url": f"https://github.com/{repo}.git",
+            "branch": getattr(status, "current_branch", project["default_branch"]),
+            "verified": True,
+            "cloned_now": cloned_now,
+            "workspace_path": clone_path,
+        }
+
     @mcp.tool
     async def open_project(project_id: str) -> dict[str, Any]:
         """Open/create the project's persistent Daytona sandbox; returns session token."""
@@ -131,66 +229,7 @@ def create_server(
             token, session = await runtime.open(project_id)
             try:
                 project = store.get_project(project_id)
-                repository = None
-                repository_status = None
-                cloned_now = False
-                if project and project["repo_url"]:
-                    repo = parse_github_repository(project["repo_url"])
-
-                    async def verify_checkout():
-                        status = await session.sandbox.git.status(session.path)
-                        origin = await session.sandbox.git.remote_get(session.path, "origin")
-                        if not origin or parse_github_repository(origin) != repo:
-                            raise ValueError("The checkout origin does not match the registered repository.")
-                        return status
-
-                    try:
-                        repository_status = await verify_checkout()
-                        if not project["repository_initialized"]:
-                            store.mark_repository_initialized(project_id)
-                    except Exception:  # noqa: BLE001 - a failed Git status means the path is not a verified checkout
-                        entries = await session.sandbox.fs.list_files(session.path)
-                        if entries:
-                            names = [str(getattr(entry, "name", "")) for entry in entries[:12]]
-                            visible_names = ", ".join(name for name in names if name) or "existing files"
-                            raise RuntimeError(
-                                "Repository checkout is missing or invalid, and the project workspace is not empty "
-                                f"({visible_names}). No files were changed. Inspect or move those files, then retry open_project."
-                            ) from None
-
-                        credentials = {}
-                        if github.configured:
-                            credentials = {"username": "x-access-token",
-                                           "password": await github.repo_token(repo)}
-                        elif github.allowed_repositories:
-                            raise RuntimeError("GitHub App settings are incomplete; private repository access is unavailable.")
-                        try:
-                            await session.sandbox.git.clone(
-                                url=f"https://github.com/{repo}.git", path=session.path,
-                                branch=project["default_branch"], **credentials,
-                            )
-                        except Exception as exc:  # noqa: BLE001 - redact credentials before reporting the SDK failure
-                            details = str(exc)
-                            for secret in (credentials.get("password"), credentials.get("username")):
-                                if secret:
-                                    details = details.replace(secret, "[REDACTED]")
-                            details = details.replace(project["repo_url"], f"https://github.com/{repo}.git")
-                            raise RuntimeError(f"Daytona repository clone failed: {details[:600]}") from None
-                        try:
-                            repository_status = await verify_checkout()
-                        except Exception as exc:  # noqa: BLE001 - a completed API call is not proof of a checkout
-                            raise RuntimeError(
-                                "Daytona returned from clone, but Git status could not verify a repository at "
-                                f"the project workspace ({type(exc).__name__})."
-                            ) from None
-                        store.mark_repository_initialized(project_id)
-                        cloned_now = True
-                    repository = {
-                        "url": f"https://github.com/{repo}.git",
-                        "branch": getattr(repository_status, "current_branch", project["default_branch"]),
-                        "verified": True,
-                        "cloned_now": cloned_now,
-                    }
+                repository = await ensure_repository_checkout(session, project) if project and project.get("repo_url") else None
                 return {"project_id": project_id, "workspace_session": token,
                         "sandbox_id": session.sandbox.id,
                         "sandbox_state": str(getattr(session.sandbox, "state", "started")),
@@ -199,6 +238,74 @@ def create_server(
             except Exception:
                 runtime.sessions.pop(token, None)
                 raise
+
+    @mcp.tool
+    async def clone_repository(workspace_session: str) -> dict[str, Any]:
+        """Clone or verify the repository registered to this project, without overwriting workspace files."""
+        session = runtime.get(workspace_session)
+        project = store.get_project(session.project_id)
+        result = await ensure_repository_checkout(session, project)
+        return {"project_id": session.project_id, "workspace_path": session.path, "repository": result}
+
+    @mcp.tool
+    async def check_github_repository_access(workspace_session: str) -> dict[str, Any]:
+        """Check whether this running MCP can authenticate to the project's registered GitHub repository."""
+        session = runtime.get(workspace_session)
+        project = store.get_project(session.project_id)
+        if not project or not project.get("repo_url"):
+            raise ValueError("This project has no registered GitHub repository.")
+        repo = parse_github_repository(project["repo_url"])
+        config_fields = {
+            "GITHUB_APP_ID": bool(github.app_id),
+            "GITHUB_INSTALLATION_ID": bool(github.installation_id),
+            "GITHUB_APP_PRIVATE_KEY": bool(github.private_key),
+            "GITHUB_ALLOWED_REPOSITORIES": bool(github.allowed_repositories),
+        }
+        missing = [key for key, present in config_fields.items() if not present]
+        if missing:
+            return {"repository": repo, "authenticated": False, "missing_variables": missing,
+                    "message": "These variables are missing from the running MCP process."}
+        try:
+            token = await github.repo_token(repo)
+            owner, name = repo.split("/", 1)
+            data = await github.api_request("GET", f"https://api.github.com/repos/{quote(owner)}/{quote(name)}", token)
+            return {"repository": data.get("full_name", repo), "authenticated": True,
+                    "private": data.get("private"), "default_branch": data.get("default_branch"),
+                    "message": "GitHub App installation token successfully read this repository."}
+        except Exception as exc:  # noqa: BLE001 - safe diagnostics only; tokens are never returned
+            return {"repository": repo, "authenticated": False,
+                    "error": str(exc)[:500], "message": "Token issuance or repository access failed."}
+
+    @mcp.tool
+    async def fork_github_repository(workspace_session: str, organization: str | None = None,
+                                     name: str | None = None,
+                                     default_branch_only: bool = False) -> dict[str, Any]:
+        """Fork the registered GitHub repository using the configured GitHub App installation."""
+        if organization is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,39}", organization):
+            raise ValueError("organization must be a valid GitHub account or organization name")
+        if name is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name):
+            raise ValueError("name must be a valid GitHub repository name")
+        session = runtime.get(workspace_session)
+        repo = repository_for(session)
+        token = await github.repo_token(repo, create_repositories=True)
+        owner, repository_name = repo.split("/", 1)
+        body: dict[str, Any] = {"default_branch_only": default_branch_only}
+        if organization:
+            body["organization"] = organization
+        if name:
+            body["name"] = name
+        data = await github.api_request(
+            "POST", f"https://api.github.com/repos/{quote(owner)}/{quote(repository_name)}/forks",
+            token, body,
+        )
+        return {
+            "source_repository": repo,
+            "fork_repository": data.get("full_name"),
+            "clone_url": data.get("clone_url"),
+            "html_url": data.get("html_url"),
+            "status": "forking",
+            "note": "GitHub creates forks asynchronously. Register the returned clone_url as a new project, then open it after GitHub finishes creating it.",
+        }
 
     @mcp.tool
     async def start_project_sandbox(project_id: str) -> dict[str, Any]:
