@@ -26,7 +26,7 @@ This standalone service reuses the user-facing concepts and tool names where use
 
 ## Capability parity and differences
 
-The MCP now registers 127 tools: the original 40 plus Daytona infrastructure, PTY, preview, monitoring, code intelligence, validation, and project workflow tools. `TOOL_REFERENCE.md` is generated from FastMCP tool schemas. The sandbox can run scripts and tests without access to the user's Windows host or its Python virtual environments. Use dependencies installed in the sandbox or define a project image/snapshot.
+The server registers 140 tools across the project/file, Daytona infrastructure, workflow, and Savira Nexus task-coordination capabilities. `TOOL_REFERENCE.md` documents the full tool catalog and input schemas. The Daytona sandbox can run project scripts and tests without access to the user's Windows host or its Python virtual environments. Use dependencies installed in the sandbox or define a project image/snapshot.
 
 The installed Daytona SDK supports snapshot and volume lifecycle APIs; volume mounts are supplied when creating a sandbox, not dynamically added to an existing one. Snapshot restoration therefore creates a new sandbox and does not replace the existing project association. The SDK supports LSP startup/completion/symbol methods but not hover, definition, references, diagnostics, or code actions. It exposes CPU, memory, and disk metrics but not network counters. Image build is represented by a Daytona snapshot; the SDK has no image registry list/get APIs. Computer interaction requires an already-running Daytona computer-use service; it does not create a desktop. Port discovery relies on `ss` being installed in the sandbox. `get_volume_usage` is an in-sandbox `du` estimate, not provider quota usage.
 

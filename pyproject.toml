@@ -8,6 +8,7 @@ dependencies = [
     "pydantic>=2.8,<3",
     "python-dotenv>=1,<2",
     "httpx>=0.27,<1",
+    "redis>=5,<7",
     "uvicorn>=0.30,<1",
     "daytona>=0.231,<0.232",
     "PyJWT[crypto]>=2.10,<3",
@@ -32,3 +33,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.4",
+]

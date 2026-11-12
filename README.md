@@ -1,6 +1,6 @@
-# Daytona MCP
+# Savira Nexus MCP
 
-A standalone FastMCP server that works on projects inside persistent Daytona sandboxes. This folder is a sibling of `LocalFileServer`, not part of it; the local MCP remains unchanged.
+The agent-facing MCP server for Savira Nexus. It connects AI agents to the Savira Nexus Backend and provides project tools backed by persistent Daytona sandboxes. Daytona is the external sandbox provider; it is not the product or MCP server name. This folder is a sibling of `LocalFileServer`, not part of it; the local MCP remains unchanged.
 
 ## Current capabilities
 
@@ -89,9 +89,9 @@ For command monitoring, call `open_terminal_session` or run `execute_command`; t
 
 ## Tool catalog
 
-The original **40 registered tools** remain available. The server also registers these tool groups:
+The MCP registers **140 tools**: the original project and file tools, Daytona infrastructure and workflow tools, and Savira Nexus task-coordination tools. `TOOL_REFERENCE.md` lists the current tool descriptions and input schemas.
 
-`TOOL_REFERENCE.md` contains the description and complete JSON input schema for every registered tool, generated from the current FastMCP registration. The machine-readable MCP schema remains authoritative.
+The original **40 registered tools** remain available. The server also registers these tool groups:
 
 | Group | Tools |
 |---|---|
@@ -119,6 +119,22 @@ create_snapshot(workspace_session="…", name="demo-checkpoint")
 run_tests(workspace_session="…")
 get_resource_usage(workspace_session="…")
 ```
+
+## Savira Nexus agent integration
+
+The MCP server exposes Savira Nexus tools for task registration and human intervention:
+
+- `nexus_register_task` binds an agent task to the sandbox in the active `workspace_session`.
+- `nexus_create_ticket` creates a task-scoped human-intervention request.
+- `nexus_get_ticket` retrieves ticket status and any human text response.
+- `nexus_list_task_tickets` lists interventions for one task.
+- `nexus_report_task_status` reports task lifecycle changes.
+
+Configure `SAVIRA_NEXUS_API_URL` and `SAVIRA_NEXUS_MCP_TOKEN` in the MCP server environment. The token must match `SAVIRA_MCP_TOKEN` in Savira Nexus Backend. It is used only for server-to-server requests and is never returned to the agent. See [SAVIRA_NEXUS_INTEGRATION.md](SAVIRA_NEXUS_INTEGRATION.md) for the full workflow and environment setup.
+
+Each tool derives the current Daytona sandbox ID from the open workspace session. The backend independently validates the task/sandbox pairing, so a ticket from one sandbox cannot be read or modified through another sandbox session. Agent responses contain safe ticket metadata and text only; uploaded file contents are not exposed through MCP.
+
+Ticket polling is deliberately separate from the MCP request that creates the ticket. The agent can poll while its orchestration turn remains active. Savira Nexus cannot force an arbitrary AI client to resume after that client has already completed its turn.
 
 ## SDK limitations
 

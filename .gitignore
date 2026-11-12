@@ -5,3 +5,6 @@ __pycache__/
 data/
 *.py[cod]
 *.egg-info/
+
+# Local runtime logs
+logs/

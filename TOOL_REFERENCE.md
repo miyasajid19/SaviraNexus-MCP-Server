@@ -1,6 +1,6 @@
 # Daytona MCP Tool Reference
 
-Generated from FastMCP registrations (127 tools). The MCP `tools/list` response is authoritative for machine-readable schemas.
+Generated from FastMCP registrations (140 tools). The MCP `tools/list` response is authoritative for machine-readable schemas.
 
 ## `list_projects`
 
@@ -1162,6 +1162,492 @@ Merge a GitHub pull request when explicitly requested; branch rules still apply.
   "required": [
     "workspace_session",
     "pull_number"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_check_config_files`
+
+Check whether required project config files already exist in this sandbox.
+
+This checks file metadata only and never reads or returns file contents.
+Call before requesting .env or config uploads. Create a file ticket only
+for paths reported as missing; after upload, check again before retrying.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "required_paths": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "required_paths"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_register_task`
+
+Register the current agent task in Savira Nexus and bind it to this exact Daytona sandbox.
+
+Call once when starting a distinct unit of work. Save the returned task_id and
+use it for every ticket and status update belonging to this task.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "agent_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "title": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "title"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_create_ticket`
+
+Create a human-intervention ticket in Savira Nexus for this task and sandbox.
+
+The backend verifies that task_id belongs to the sandbox in workspace_session.
+The operator is notified by Savira Nexus when notification delivery is configured.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "category": {
+      "default": "general",
+      "enum": [
+        "configuration_file",
+        "secret_required",
+        "file_upload",
+        "human_decision",
+        "voice_requested",
+        "technical_assistance",
+        "general"
+      ],
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "destination_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "priority": {
+      "default": "normal",
+      "enum": [
+        "low",
+        "normal",
+        "high",
+        "urgent"
+      ],
+      "type": "string"
+    },
+    "requested_response_type": {
+      "default": "text",
+      "enum": [
+        "text",
+        "file",
+        "voice",
+        "approval"
+      ],
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "title",
+    "description"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_get_ticket`
+
+Check a human-intervention ticket and retrieve any text response from the operator.
+
+Poll this tool after creating a ticket. Uploaded files are never returned here;
+the response contains ticket metadata and safe text response fields only.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "ticket_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "ticket_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_list_task_tickets`
+
+List intervention tickets belonging to this task and current Daytona sandbox.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_report_task_status`
+
+Report the current state of this task to Savira Nexus.
+
+The backend checks both task_id and the current Daytona sandbox before updating.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "enum": [
+        "created",
+        "running",
+        "waiting_for_human",
+        "waiting_for_approval",
+        "pause_requested",
+        "paused",
+        "resume_requested",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "status"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_request_voice_session`
+
+Request a human voice session for this task.
+
+Savira Nexus notifies the operator and asks the agent to checkpoint and pause.
+The agent must report paused before the operator can connect. A dropped call
+never grants permission to resume.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "reason": {
+      "default": "I need human assistance.",
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_get_task_control`
+
+Poll this task's control state frequently, especially while running or during a voice session.
+
+If control is checkpoint_and_pause, persist a checkpoint, stop launching commands,
+wait for in-flight commands to finish or cancel them safely, and report status=paused
+only after the process is genuinely quiescent. If control is remain_paused, do not
+resume. Resume only when control is resume_after_explicit_approval; report status=running
+after restoring the checkpoint. A lost call is never permission to resume.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_list_call_messages`
+
+Fetch operator messages in an active voice session. Use after_id to poll incrementally.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "after_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "call_id": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "call_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_send_call_message`
+
+Send a text response to the operator's active voice session for browser speech output.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "call_id": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "call_id",
+    "content"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_claim_next_task`
+
+Claim the oldest queued Savira Nexus task assigned to this Daytona sandbox.
+
+Call this from an agent worker polling loop. A returned task is marked running;
+execute its description in the returned sandbox workspace and report completed
+or failed with nexus_report_task_status.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_check_task_inbox`
+
+Consume messages sent by the operator to this running task.
+
+Call at safe checkpoints during long-running work. Messages are atomically
+consumed from this task's sandbox-scoped durable Redis queue. Returned
+messages are removed from the pending queue and should be processed promptly.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "limit": {
+      "default": 20,
+      "type": "integer"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id"
+  ],
+  "type": "object"
+}
+```
+
+## `nexus_reply_to_task_message`
+
+Reply to the operator in this task's dashboard conversation.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "content": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "workspace_session": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_session",
+    "task_id",
+    "content"
   ],
   "type": "object"
 }

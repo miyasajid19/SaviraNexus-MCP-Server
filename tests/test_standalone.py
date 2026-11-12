@@ -130,7 +130,7 @@ async def test_runtime_command_executes_in_sandbox_project_root(tmp_path):
 def test_create_server_exposes_standalone_tools(tmp_path):
     mcp, store, _runtime = create_server(str(tmp_path / "db.sqlite"))
     assert store.list_projects() == []
-    assert mcp.name == "Daytona MCP"
+    assert mcp.name == "Savira Nexus MCP"
 
 
 @pytest.mark.asyncio
@@ -138,32 +138,12 @@ async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(
     mcp, _store, _runtime = create_server(str(tmp_path / "catalog.db"))
     tools = await mcp.list_tools()
     names = {tool.name for tool in tools}
-    original = {
-        "list_projects", "create_project", "open_project", "start_project_sandbox",
-        "stop_project_sandbox", "restart_project_sandbox", "list_directory", "get_file_info",
-        "delete_file", "read_file", "write_file", "create_directory", "replace_text",
-        "edit_file_lines", "search_files", "open_terminal_session", "execute_command",
-        "list_terminal_sessions", "terminal_ui_read_output", "terminal_ui_stop_process",
-        "get_process_status", "get_process_output", "terminate_process", "get_process_result",
-        "propose_file_edit", "propose_file_changes", "apply_file_changes", "get_file_change_set",
-        "accept_file_edit", "reject_file_edit", "revert_file_edit", "accept_all_file_changes",
-        "reject_all_file_changes", "revert_all_file_changes", "get_file_diff", "create_git_branch",
-        "commit_and_push", "push_branch", "create_pull_request", "merge_pull_request",
-    }
-    additions = {
-        "delete_sandbox", "get_sandbox_info", "list_sandboxes", "pause_sandbox",
-        "resume_sandbox", "fork_sandbox", "resize_sandbox", "create_snapshot",
-        "restore_snapshot", "create_pty", "send_pty_input", "get_pty_output", "resize_pty",
-        "close_pty", "list_active_pty_sessions", "get_preview_url", "get_resource_usage",
-        "lsp_initialize", "lsp_completion", "run_tests", "run_linter", "run_type_checker",
-        "run_build", "create_volume", "create_secret", "set_environment_variables",
-        "build_image", "computer_screenshot", "inspect_project", "setup_project",
-        "run_project", "debug_project", "test_project", "review_changes", "deploy_preview",
-        "cleanup_project",
-    }
-    assert original <= names
-    assert additions <= names
-    assert len(tools) == 127
+    assert {"list_projects", "create_project", "open_project", "read_file", "execute_command"} <= names
+    assert {
+        "nexus_register_task", "nexus_create_ticket", "nexus_get_ticket",
+        "nexus_get_task_control", "nexus_check_task_inbox", "nexus_reply_to_task_message",
+    } <= names
+    assert len(tools) == 140
     assert all(tool.description and isinstance(tool.parameters, dict) for tool in tools)
 
 

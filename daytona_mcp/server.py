@@ -21,6 +21,7 @@ from .github_app import (
     validate_commit_paths,
     validate_git_branch,
 )
+from .nexus import SaviraNexusAPI, register_nexus_tools
 from .store import ProjectStore
 from .terminal import DaytonaTerminal
 from .workspace import SandboxWorkspace
@@ -58,12 +59,16 @@ class WorkspaceRuntime:
             raise ValueError("Invalid workspace_session. Call open_project to open a project.") from exc
 
 
-def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
-                  manager: DaytonaManager | None = None,
-                  github_app: GitHubApp | None = None) -> tuple[FastMCP, ProjectStore, WorkspaceRuntime]:
+def create_server(
+    database_path: str = "./data/daytona-mcp.sqlite3",
+    manager: DaytonaManager | None = None,
+    github_app: GitHubApp | None = None,
+    nexus_api: SaviraNexusAPI | None = None,
+) -> tuple[FastMCP, ProjectStore, WorkspaceRuntime]:
     store = manager.store if manager else ProjectStore(database_path)
     daytona = manager or DaytonaManager(store)
     runtime = WorkspaceRuntime(daytona)
+    nexus = nexus_api or SaviraNexusAPI()
     project_open_locks: dict[str, asyncio.Lock] = {}
     github = github_app or GitHubApp()
     edits = FileEditStore()
@@ -79,9 +84,12 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
                 if advanced_cleanup:
                     await advanced_cleanup()
             finally:
-                await daytona.close()
+                try:
+                    await nexus.close()
+                finally:
+                    await daytona.close()
 
-    mcp = FastMCP("Daytona MCP", lifespan=lifespan)
+    mcp = FastMCP("Savira Nexus MCP", lifespan=lifespan)
 
     @mcp.resource(_FILE_DIFF_URI, name="Daytona file diff review",
                   description="Review, accept, reject, and revert Daytona workspace edits.",
@@ -123,26 +131,71 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
             token, session = await runtime.open(project_id)
             try:
                 project = store.get_project(project_id)
-                if project and project["repo_url"] and not project["repository_initialized"]:
+                repository = None
+                repository_status = None
+                cloned_now = False
+                if project and project["repo_url"]:
                     repo = parse_github_repository(project["repo_url"])
-                    credentials = {}
-                    if github.configured:
-                        credentials = {"username": "x-access-token",
-                                       "password": await github.repo_token(repo)}
-                    elif github.allowed_repositories:
-                        raise RuntimeError("GitHub App settings are incomplete; private repository access is unavailable.")
+
+                    async def verify_checkout():
+                        status = await session.sandbox.git.status(session.path)
+                        origin = await session.sandbox.git.remote_get(session.path, "origin")
+                        if not origin or parse_github_repository(origin) != repo:
+                            raise ValueError("The checkout origin does not match the registered repository.")
+                        return status
+
                     try:
-                        await session.sandbox.git.clone(
-                            url=f"https://github.com/{repo}.git", path=session.path,
-                            branch=project["default_branch"], **credentials,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - normalize SDK failures and suppress credential details
-                        raise RuntimeError(f"Repository clone failed in Daytona ({type(exc).__name__}); credential details were suppressed.") from None
-                    store.mark_repository_initialized(project_id)
+                        repository_status = await verify_checkout()
+                        if not project["repository_initialized"]:
+                            store.mark_repository_initialized(project_id)
+                    except Exception:  # noqa: BLE001 - a failed Git status means the path is not a verified checkout
+                        entries = await session.sandbox.fs.list_files(session.path)
+                        if entries:
+                            names = [str(getattr(entry, "name", "")) for entry in entries[:12]]
+                            visible_names = ", ".join(name for name in names if name) or "existing files"
+                            raise RuntimeError(
+                                "Repository checkout is missing or invalid, and the project workspace is not empty "
+                                f"({visible_names}). No files were changed. Inspect or move those files, then retry open_project."
+                            ) from None
+
+                        credentials = {}
+                        if github.configured:
+                            credentials = {"username": "x-access-token",
+                                           "password": await github.repo_token(repo)}
+                        elif github.allowed_repositories:
+                            raise RuntimeError("GitHub App settings are incomplete; private repository access is unavailable.")
+                        try:
+                            await session.sandbox.git.clone(
+                                url=f"https://github.com/{repo}.git", path=session.path,
+                                branch=project["default_branch"], **credentials,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - redact credentials before reporting the SDK failure
+                            details = str(exc)
+                            for secret in (credentials.get("password"), credentials.get("username")):
+                                if secret:
+                                    details = details.replace(secret, "[REDACTED]")
+                            details = details.replace(project["repo_url"], f"https://github.com/{repo}.git")
+                            raise RuntimeError(f"Daytona repository clone failed: {details[:600]}") from None
+                        try:
+                            repository_status = await verify_checkout()
+                        except Exception as exc:  # noqa: BLE001 - a completed API call is not proof of a checkout
+                            raise RuntimeError(
+                                "Daytona returned from clone, but Git status could not verify a repository at "
+                                f"the project workspace ({type(exc).__name__})."
+                            ) from None
+                        store.mark_repository_initialized(project_id)
+                        cloned_now = True
+                    repository = {
+                        "url": f"https://github.com/{repo}.git",
+                        "branch": getattr(repository_status, "current_branch", project["default_branch"]),
+                        "verified": True,
+                        "cloned_now": cloned_now,
+                    }
                 return {"project_id": project_id, "workspace_session": token,
                         "sandbox_id": session.sandbox.id,
                         "sandbox_state": str(getattr(session.sandbox, "state", "started")),
-                        "workspace_path": session.path}
+                        "workspace_path": session.path,
+                        "repository": repository}
             except Exception:
                 runtime.sessions.pop(token, None)
                 raise
@@ -518,5 +571,6 @@ def create_server(database_path: str = "./data/daytona-mcp.sqlite3",
         return {"repository": repo, "pull_number": pull_number, "merged": result.get("merged", False),
                 "message": result.get("message"), "sha": result.get("sha")}
 
+    register_nexus_tools(mcp, runtime, nexus)
     advanced_cleanup = register_advanced_tools(mcp, daytona, runtime, terminal)
     return mcp, store, runtime
