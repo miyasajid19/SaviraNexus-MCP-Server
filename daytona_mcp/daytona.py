@@ -2,9 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from .store import ProjectStore
+
+
+def normalize_daytona_api_url(value: str | None) -> str | None:
+    """Normalize accidentally quoted deployment values and validate the API URL."""
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip()
+    if normalized[0] in {"'", '"'} or normalized[-1] in {"'", '"'}:
+        if len(normalized) < 2 or normalized[0] != normalized[-1] or normalized[0] not in {"'", '"'}:
+            raise ValueError("DAYTONA_API_URL has unmatched surrounding quotes; set it as https://app.daytona.io/api without quotes.")
+        normalized = normalized[1:-1].strip()
+    parsed = urlsplit(normalized)
+    if (parsed.scheme not in {"http", "https"} or not parsed.netloc
+            or parsed.username or parsed.password or any(char.isspace() for char in normalized)):
+        raise ValueError("DAYTONA_API_URL must be a valid HTTP(S) URL without embedded credentials or whitespace.")
+    return normalized.rstrip("/")
 
 
 class DaytonaClient(Protocol):
@@ -23,12 +41,13 @@ class DaytonaManager:
     async def client(self) -> DaytonaClient:
         if self._client is None:
             try:
-                from daytona import AsyncDaytona
+                from daytona import AsyncDaytona, DaytonaConfig
             except ImportError as exc:
                 raise RuntimeError("Install Daytona support with `uv sync --extra daytona`.") from exc
             # Keep one async SDK client alive for this server process; `close()` is
             # called from the service shutdown hook.
-            self._client = AsyncDaytona()
+            api_url = normalize_daytona_api_url(os.getenv("DAYTONA_API_URL"))
+            self._client = AsyncDaytona(DaytonaConfig(api_url=api_url)) if api_url else AsyncDaytona()
         return self._client
 
     async def get_project_sandbox(self, project_id: str, *, create: bool = True) -> tuple[Any, str]:

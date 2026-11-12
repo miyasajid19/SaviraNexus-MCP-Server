@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from daytona_mcp.advanced import _preview_without_token, _secret_metadata
-from daytona_mcp.daytona import DaytonaManager
+from daytona_mcp.daytona import DaytonaManager, normalize_daytona_api_url
 from daytona_mcp.github_app import GitHubApp, parse_github_repository
 from daytona_mcp.server import create_server
 from daytona_mcp.store import ProjectStore
@@ -106,6 +106,15 @@ class FakeClient:
 
     async def get(self, _sandbox_id):
         return self.sandbox
+
+
+def test_daytona_api_url_normalizes_horizon_quotes_and_rejects_invalid_values():
+    assert normalize_daytona_api_url("'https://app.daytona.io/api'") == "https://app.daytona.io/api"
+    assert normalize_daytona_api_url(' "https://daytona.example/api/" ') == "https://daytona.example/api"
+    with pytest.raises(ValueError, match="unmatched surrounding quotes"):
+        normalize_daytona_api_url("'https://app.daytona.io/api")
+    with pytest.raises(ValueError, match="valid HTTP"):
+        normalize_daytona_api_url("https://user:token@daytona.example/api")
 
 
 @pytest.mark.asyncio

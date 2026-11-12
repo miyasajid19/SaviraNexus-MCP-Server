@@ -41,6 +41,8 @@ DAYTONA_API_URL=https://app.daytona.io/api
 DAYTONA_TARGET=us
 ```
 
+Set `DAYTONA_API_URL` to `https://app.daytona.io/api` without surrounding quotes in deployment environment settings. The server strips a matching pair of accidental outer quotes and rejects malformed URLs before making a Daytona request.
+
 ### Private GitHub repositories
 
 Create a GitHub App and install it on the source repositories and destination account. Grant **Metadata: read**, **Contents: read/write**, and **Pull requests: read/write**. To create forks, also grant **Repository creation: write**. Put these values into AWS Secrets Manager and inject them into the MCP service environment (or use a protected `.env` only for local development):
