@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import secrets
 import shlex
@@ -16,6 +17,7 @@ from fastmcp import FastMCP
 from fastmcp.tools.base import ToolResult
 from mcp.types import ImageContent
 
+from .daytona import normalize_daytona_target
 from .workspace import SandboxWorkspace
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
@@ -1768,9 +1770,10 @@ Important behavior:
                 raise ValueError("each volume mount requires volume_id and an absolute mount_path")
             mounts.append(VolumeMount(volume_id=volume_id, mount_path=mount_path,
                                       subpath=item.get("subpath")))
+        resolved_target = normalize_daytona_target(target or os.getenv("DAYTONA_TARGET"))
         params = CreateSandboxFromImageParams(image=image, name=project_id,
                                               resources=Resources(cpu=cpu, memory=memory_gib, disk=disk_gib),
-                                              target=target, volumes=mounts or None)
+                                              target=resolved_target, volumes=mounts or None)
         sandbox = await (await client()).create(params, timeout=120)
         return {"sandbox": sandbox_view(sandbox), "project_id": project_id,
                 "project_association": "detached"}

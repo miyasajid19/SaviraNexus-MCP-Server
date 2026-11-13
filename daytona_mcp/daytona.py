@@ -9,6 +9,20 @@ from urllib.parse import urlsplit
 from .store import ProjectStore
 
 
+def normalize_daytona_target(value: str | None) -> str | None:
+    """Normalize the optional Daytona target/region environment value."""
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip()
+    if normalized[0] in {"'", '"'} or normalized[-1] in {"'", '"'}:
+        if len(normalized) < 2 or normalized[0] != normalized[-1] or normalized[0] not in {"'", '"'}:
+            raise ValueError("DAYTONA_TARGET has unmatched surrounding quotes; set it as DAYTONA_TARGET=us.")
+        normalized = normalized[1:-1].strip()
+    if not normalized or any(char.isspace() for char in normalized):
+        raise ValueError("DAYTONA_TARGET must be a non-empty region/target name without whitespace.")
+    return normalized
+
+
 def normalize_daytona_api_url(value: str | None) -> str | None:
     """Normalize accidentally quoted deployment values and validate the API URL."""
     if value is None or not value.strip():
@@ -56,7 +70,13 @@ class DaytonaManager:
             # Keep one async SDK client alive for this server process; `close()` is
             # called from the service shutdown hook.
             api_url = normalize_daytona_api_url(os.getenv("DAYTONA_API_URL"))
-            self._client = AsyncDaytona(DaytonaConfig(api_url=api_url)) if api_url else AsyncDaytona()
+            target = normalize_daytona_target(os.getenv("DAYTONA_TARGET"))
+            # Pass the target explicitly instead of relying on SDK environment
+            # discovery. This keeps project-associated sandbox creation aligned
+            # with the target used by direct sandbox creation.
+            config_values = {key: value for key, value in {"api_url": api_url, "target": target}.items()
+                             if value is not None}
+            self._client = AsyncDaytona(DaytonaConfig(**config_values)) if config_values else AsyncDaytona()
         return self._client
 
     async def get_project_sandbox(self, project_id: str, *, create: bool = True) -> tuple[Any, str]:

@@ -6,7 +6,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from daytona_mcp.advanced import _preview_without_token, _secret_metadata
-from daytona_mcp.daytona import DaytonaManager, normalize_daytona_api_url
+from daytona_mcp.daytona import (
+    DaytonaManager,
+    normalize_daytona_api_url,
+    normalize_daytona_target,
+)
 from daytona_mcp.github_app import GitHubApp, parse_github_repository
 from daytona_mcp.server import create_server
 from daytona_mcp.store import ProjectStore
@@ -106,6 +110,18 @@ class FakeClient:
 
     async def get(self, _sandbox_id):
         return self.sandbox
+
+
+def test_daytona_target_normalizes_quotes_and_rejects_invalid_values():
+    assert normalize_daytona_target("us") == "us"
+    assert normalize_daytona_target("'us'") == "us"
+    assert normalize_daytona_target(' "us" ') == "us"
+    assert normalize_daytona_target(None) is None
+    assert normalize_daytona_target("   ") is None
+    with pytest.raises(ValueError, match="unmatched surrounding quotes"):
+        normalize_daytona_target("'us")
+    with pytest.raises(ValueError, match="without whitespace"):
+        normalize_daytona_target("us east")
 
 
 def test_daytona_api_url_normalizes_horizon_quotes_and_rejects_invalid_values():
