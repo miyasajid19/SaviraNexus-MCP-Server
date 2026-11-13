@@ -60,6 +60,27 @@ async def test_nexus_api_refuses_to_run_without_service_configuration():
         await api.list_tickets(task_id="task-1", sandbox_external_id="sandbox-1")
 
 
+def test_nexus_api_normalizes_gateway_url_values():
+    api = SaviraNexusAPI(
+        base_url="  saviranexus-api.onrender.com/  ",
+        token="test-token",
+    )
+    assert api.base_url == "https://saviranexus-api.onrender.com"
+
+
+def test_nexus_api_strips_quotes_from_gateway_url():
+    api = SaviraNexusAPI(
+        base_url='"https://saviranexus-api.onrender.com/"',
+        token="test-token",
+    )
+    assert api.base_url == "https://saviranexus-api.onrender.com"
+
+
+def test_nexus_api_rejects_unsupported_gateway_url_scheme():
+    with pytest.raises(ValueError, match="absolute HTTP"):
+        SaviraNexusAPI(base_url="ftp://saviranexus-api.onrender.com", token="test-token")
+
+
 @pytest.mark.asyncio
 async def test_create_server_registers_nexus_agent_tools(tmp_path):
     mcp, _store, _runtime = create_server(str(tmp_path / "nexus-tools.db"))

@@ -3,11 +3,28 @@ from __future__ import annotations
 import os
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 import httpx
 from redis.asyncio import Redis
+
+
+def _normalize_api_base_url(value: str | None) -> str:
+    """Normalize a configured backend URL and reject malformed endpoints early."""
+    normalized = (value or "").strip().strip("\\\"'")
+    if not normalized:
+        return ""
+    if "://" not in normalized:
+        normalized = f"https://{normalized}"
+    parsed = urlsplit(normalized)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(
+            "SAVIRA_NEXUS_API_URL must be an absolute HTTP(S) URL, "
+            "for example https://saviranexus-api.onrender.com."
+        )
+    return normalized.rstrip("/")
+
 
 
 def _validate_required_config_path(path: str) -> str:
@@ -50,7 +67,8 @@ class SaviraNexusAPI:
         token: str | None = None,
         http_client: httpx.AsyncClient | None = None,
     ):
-        self.base_url = (base_url or os.getenv("SAVIRA_NEXUS_API_URL", "")).rstrip("/")
+        raw_base_url = base_url if base_url is not None else os.getenv("SAVIRA_NEXUS_API_URL", "")
+        self.base_url = _normalize_api_base_url(raw_base_url)
         self.token = token if token is not None else os.getenv("SAVIRA_NEXUS_MCP_TOKEN", "")
         self._http = http_client
         self._owns_http = http_client is None
@@ -75,8 +93,8 @@ class SaviraNexusAPI:
     ) -> Any:
         if not self.configured:
             raise RuntimeError(
-                "Savira Nexus integration is not configured. Set SAVIRA_NEXUS_API_URL "
-                "and SAVIRA_NEXUS_MCP_TOKEN in the Savira Nexus MCP server environment."
+                "Savira Nexus integration is not configured. Set SAVIRA_NEXUS_API_URL in the Daytona MCP/FastMCP gateway deployment "
+                "and SAVIRA_NEXUS_MCP_TOKEN in the Daytona MCP/FastMCP gateway deployment environment."
             )
         if self._http is None:
             self._http = httpx.AsyncClient(timeout=httpx.Timeout(20.0))
