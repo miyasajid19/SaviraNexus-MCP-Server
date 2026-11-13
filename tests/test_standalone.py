@@ -11,7 +11,11 @@ from daytona_mcp.daytona import (
     normalize_daytona_api_url,
     normalize_daytona_target,
 )
-from daytona_mcp.github_app import GitHubApp, parse_github_repository
+from daytona_mcp.github_app import (
+    GitHubApp,
+    configured_git_identity,
+    parse_github_repository,
+)
 from daytona_mcp.server import create_server
 from daytona_mcp.store import ProjectStore
 from daytona_mcp.workspace import SandboxWorkspace
@@ -371,3 +375,21 @@ def test_sensitive_metadata_helpers_do_not_return_secret_tokens_or_values():
     assert secret["name"] == "API_KEY"
     assert "value" not in secret
 
+
+
+def test_configured_git_identity_requires_fastmcp_environment_variables(monkeypatch):
+    monkeypatch.delenv("GIT_USERNAME", raising=False)
+    monkeypatch.delenv("GIT_EMAIL", raising=False)
+    with pytest.raises(RuntimeError, match="GIT_USERNAME and GIT_EMAIL"):
+        configured_git_identity()
+
+    monkeypatch.setenv("GIT_USERNAME", "Miya Sajit 19")
+    with pytest.raises(RuntimeError, match="GIT_EMAIL"):
+        configured_git_identity()
+
+    monkeypatch.setenv("GIT_EMAIL", "miysajid19@gmail.com")
+    assert configured_git_identity() == ("Miya Sajit 19", "miysajid19@gmail.com")
+
+    monkeypatch.setenv("GIT_USERNAME", "bad\nname")
+    with pytest.raises(ValueError, match="single line"):
+        configured_git_identity()

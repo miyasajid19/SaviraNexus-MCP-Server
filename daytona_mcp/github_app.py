@@ -90,6 +90,21 @@ class GitHubApp:
         return response.json() if response.content else {}
 
 
+def configured_git_identity() -> tuple[str, str]:
+    """Return the Git author identity configured for this MCP deployment."""
+    name = os.getenv("GIT_USERNAME", "").strip()
+    email = os.getenv("GIT_EMAIL", "").strip()
+    missing = [key for key, value in (("GIT_USERNAME", name), ("GIT_EMAIL", email)) if not value]
+    if missing:
+        raise RuntimeError(
+            "Git author identity is not configured; set " + " and ".join(missing)
+            + " in the FastMCP Cloud environment."
+        )
+    if "\n" in name or "\r" in name or "\n" in email or "\r" in email:
+        raise ValueError("GIT_USERNAME and GIT_EMAIL must each be a single line.")
+    return name, email
+
+
 def parse_github_repository(url: str) -> str:
     """Return owner/name for a GitHub HTTPS or SSH URL; reject embedded credentials."""
     value = url.strip()

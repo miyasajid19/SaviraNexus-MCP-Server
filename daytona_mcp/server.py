@@ -18,6 +18,7 @@ from .daytona import DaytonaManager, sandbox_state_name
 from .edits import FileEditStore
 from .github_app import (
     GitHubApp,
+    configured_git_identity,
     parse_github_repository,
     validate_commit_paths,
     validate_git_branch,
@@ -1046,8 +1047,7 @@ Important behavior:
         return {"repository": repository_for(s), "branch": branch}
 
     @mcp.tool
-    async def commit_and_push(workspace_session: str, files: list[str], message: str,
-                              author_name: str, author_email: str) -> dict[str, str]:
+    async def commit_and_push(workspace_session: str, files: list[str], message: str) -> dict[str, str]:
         """Commit selected changed paths and push the current branch to the scoped GitHub repository.
 
 When to use: Commit selected changed paths and push the current branch to the scoped GitHub repository.
@@ -1056,17 +1056,17 @@ Arguments:
 - workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
 - files (list[str]; required): Explicit list of file paths to include. Prefer exact paths; destructive or Git operations must never be broadened to unrelated files.
 - message (str; required): Human-readable message or content. For commits, use a concise imperative summary; for chat/task tools, provide the actual message to deliver.
-- author_name (str; required): Git commit author display name.
-- author_email (str; required): Git commit author email address.
+- Git identity: author name and email are read from the MCP deployment environment variables GIT_USERNAME and GIT_EMAIL; never pass or invent author details in tool arguments.
 
 Returns: dict[str, str]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
-- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
-        if not message.strip() or not author_name.strip() or not author_email.strip():
-            raise ValueError("files, commit message, author_name, and author_email are required")
+- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. Commit author identity must come from GIT_USERNAME and GIT_EMAIL in the FastMCP Cloud environment. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
+        if not message.strip():
+            raise ValueError("files and commit message are required")
+        author_name, author_email = configured_git_identity()
         s = runtime.get(workspace_session)
         repo = repository_for(s)
         await verify_origin(s, repo)
@@ -1151,7 +1151,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Git identity: require GIT_USERNAME and GIT_EMAIL to be configured in the FastMCP Cloud environment before opening the PR. The commits on the head branch must have been created with that identity. GitHub attributes the pull-request creator to the GitHub App installation; these variables set commit author identity, not the API-authenticated PR creator."""
+        configured_git_identity()
         validate_git_branch(head)
         validate_git_branch(base)
         if head == base or not title.strip():

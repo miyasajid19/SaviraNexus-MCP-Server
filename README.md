@@ -58,6 +58,15 @@ Set `GITHUB_ALLOWED_REPOSITORIES=*` to allow any repository accessible to this G
 
 The private key stays on the MCP service. The service mints short-lived GitHub installation tokens scoped to one allowlisted repository and only the operation's needed permissions. Tokens are passed to Daytona's Git API per operation; they are not embedded in the clone URL, returned to the agent, or saved as a Git remote credential. Keep the GitHub App private key in AWS Secrets Manager rather than committing it or pasting it into a chat.
 
+Configure the commit author identity in the **FastMCP Cloud service environment** (not only in the Daytona sandbox):
+
+```dotenv
+GIT_USERNAME=Your GitHub display name
+GIT_EMAIL=your-verified-github-email@example.com
+```
+
+`commit_and_push` reads these variables automatically; the tool no longer accepts author identity as caller-supplied arguments. `create_pull_request` also checks that both variables are configured and instructs agents to create branch commits using that identity. GitHub still attributes the PR creator to the GitHub App installation because the PR is opened through the App's API token; GIT_USERNAME/GIT_EMAIL control the Git commit author, not the GitHub API actor. Use an email verified by GitHub (or the account's GitHub noreply address) for the commit to link to your profile.
+
 Use `check_github_repository_access(workspace_session)` to verify the credentials and repository access in the running MCP process without exposing secret values. `clone_repository(workspace_session)` explicitly clones or verifies the registered repo. If the workspace already has files, the repo is placed in a `repository` subdirectory so the existing content is preserved; the MCP session then targets that checkout. `open_project` also performs this verification automatically. Use `fork_github_repository(workspace_session)` to request a GitHub fork; GitHub creates forks asynchronously. Register the returned clone URL as a new project and open it before editing. The app needs Contents read/write for clone and push, Pull requests write to create PRs, and Repository creation write plus Contents read for forks. Use `commit_and_push` for selected new changes or `push_branch` for already-created commits; a shell `git push` does not use the MCP's temporary GitHub App token. Merge is a separate explicit tool call; repository branch protection and required reviews/checks remain enforced by GitHub.
 
 The local server does not ask MCP clients for a token or OAuth login. Anyone who can reach the server (including anyone with an active public tunnel URL) can invoke its tools, so keep the URL private and stop the tunnel when finished. The app still limits file operations to Daytona workspaces; terminal commands run inside the selected Daytona sandbox.
@@ -116,11 +125,11 @@ Examples:
 
 ```text
 open_project(project_id="demo")
-create_pty(workspace_session="…", cwd=".", rows=30, cols=100)
-send_pty_input(workspace_session="…", pty_id="…", data="python -i\n")
-create_snapshot(workspace_session="…", name="demo-checkpoint")
-run_tests(workspace_session="…")
-get_resource_usage(workspace_session="…")
+create_pty(workspace_session="â€¦", cwd=".", rows=30, cols=100)
+send_pty_input(workspace_session="â€¦", pty_id="â€¦", data="python -i\n")
+create_snapshot(workspace_session="â€¦", name="demo-checkpoint")
+run_tests(workspace_session="â€¦")
+get_resource_usage(workspace_session="â€¦")
 ```
 
 ## Savira Nexus agent integration

@@ -1016,7 +1016,7 @@ Create and check out a new branch in the project's GitHub checkout.
 
 ## `commit_and_push`
 
-Commit selected changed paths and push the current branch to the scoped GitHub repository.
+Commit selected changed paths and push the current branch to the scoped GitHub repository. The commit author is read from the FastMCP Cloud environment variables `GIT_USERNAME` and `GIT_EMAIL`; callers must not supply author identity arguments.
 
 **Input schema**
 
@@ -1024,32 +1024,11 @@ Commit selected changed paths and push the current branch to the scoped GitHub r
 {
   "additionalProperties": false,
   "properties": {
-    "author_email": {
-      "type": "string"
-    },
-    "author_name": {
-      "type": "string"
-    },
-    "files": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "message": {
-      "type": "string"
-    },
-    "workspace_session": {
-      "type": "string"
-    }
+    "files": {"items": {"type": "string"}, "type": "array"},
+    "message": {"type": "string"},
+    "workspace_session": {"type": "string"}
   },
-  "required": [
-    "workspace_session",
-    "files",
-    "message",
-    "author_name",
-    "author_email"
-  ],
+  "required": ["workspace_session", "files", "message"],
   "type": "object"
 }
 ```
@@ -1088,7 +1067,7 @@ Push already committed changes using a short-lived GitHub App token.
 
 ## `create_pull_request`
 
-Open a GitHub pull request from a pushed branch. This does not merge it.
+Open a GitHub pull request from a pushed branch. This does not merge it. Requires `GIT_USERNAME` and `GIT_EMAIL` to be configured and expects the branch commits to use that identity. GitHub attributes the PR creator to the GitHub App installation; the variables control commit author identity, not the API actor.
 
 **Input schema**
 
