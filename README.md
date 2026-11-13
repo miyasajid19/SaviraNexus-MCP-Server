@@ -19,7 +19,7 @@ The agent-facing MCP server for Savira Nexus. It connects AI agents to the Savir
 - Use Daytona LSP completions and symbol queries, run common tests/linters/type checks/builds, and request computer-use screenshots or input when the sandbox has a running desktop service.
 - Create/list/delete Daytona volumes and managed secrets; mount existing volumes when creating a new sandbox; redact environment values in tool responses.
 - Inspect, set up, run, test, debug, review, preview, and clean up projects through structured workflow tools.
-- Store project-to-sandbox IDs durably in SQLite for single-instance development.
+- Store project-to-sandbox IDs and task history in PostgreSQL for local and production runtimes.
 - Run without client authentication for easy local/tunnel connections.
 
 The inline diff and terminal panels use MCP Apps resources. The connected MCP client must support MCP Apps for the interactive panels; tool results and text output remain available without the UI. The command panel displays the command and working directory as separate fields; the shell changes to that directory before running the submitted command.
@@ -42,6 +42,7 @@ DAYTONA_TARGET=us
 DAYTONA_MAX_RUNNING_SANDBOXES=5
 DAYTONA_IDLE_TIMEOUT_MINUTES=15
 DAYTONA_IDLE_CHECK_INTERVAL_SECONDS=30
+SAVIRA_DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
 ```
 
 Set `DAYTONA_API_URL` to `https://app.daytona.io/api` without surrounding quotes in deployment environment settings. The server strips a matching pair of accidental outer quotes and rejects malformed URLs before making a Daytona request.
@@ -94,7 +95,7 @@ uv run python server.py
 
 Endpoint: `http://127.0.0.1:8432/mcp` for local development. Production deployment must use HTTPS and a durable database. No Daytona sandbox is created at server startup.
 
-**Deployment limit:** Horizon defaults `DAYTONA_MCP_DATABASE` to `:memory:` because its application directory may be read-only. Project-to-sandbox mappings, workspace sessions, pending diff proposals, and terminal command records are therefore lost when the process restarts or scales to zero. The Daytona sandboxes themselves persist, but the MCP may need projects registered again and can create duplicate sandboxes. Configure durable database storage before relying on Horizon for ongoing production work; SQLite on an ephemeral container path does not provide that durability.
+**Deployment note:** Both server.py and horizon_entrypoint.py require a PostgreSQL connection URL. Startup fails if it is missing or is not a PostgreSQL URL; there is no alternate database or in-memory fallback. Set SAVIRA_DATABASE_URL in the local .env or deployment secrets. DAYTONA_MCP_DATABASE is supported as a compatibility alias, with SAVIRA_DATABASE_URL taking precedence.
 
 ## Usage
 
@@ -182,9 +183,9 @@ Ticket polling is deliberately separate from the MCP request that creates the ti
 uv run pytest -q
 ```
 
-The unit tests use fake Daytona and GitHub objects with temporary SQLite databases; they do not consume Daytona credits. Live sandboxes require credentials and are not started during tests.
+The unit tests use fake Daytona and GitHub objects and isolated PostgreSQL schemas; they do not consume Daytona credits. Live sandboxes require credentials and are not started during tests.
 
 
 ## Persistent project registry
 
-Set SAVIRA_DATABASE_URL in .env to use the shared PostgreSQL database as the source of truth for project and Daytona sandbox mappings. On first startup, the MCP imports data/daytona-mcp.sqlite3 idempotently, preserving project IDs, sandbox IDs, workspace paths, repository settings, and task history. The old SQLite file is retained as a backup. Daytona MCP uses its own daytona_mcp_projects and daytona_mcp_tasks tables to avoid collisions with SaviraNexus application tables. If SAVIRA_DATABASE_URL is unset, local SQLite remains available for development.
+Set SAVIRA_DATABASE_URL in .env or the deployment environment to a PostgreSQL connection URL. PostgreSQL is mandatory for both local and hosted server entrypoints. DAYTONA_MCP_DATABASE is accepted as a compatibility alias, but SAVIRA_DATABASE_URL takes precedence. Daytona MCP uses its own daytona_mcp_projects and daytona_mcp_tasks tables to avoid collisions with SaviraNexus application tables. There is no alternate database backend or fallback.

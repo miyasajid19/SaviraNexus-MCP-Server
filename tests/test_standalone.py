@@ -153,8 +153,8 @@ async def test_workspace_edit_read_search_and_secret_guard():
 
 
 @pytest.mark.asyncio
-async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path):
-    store = ProjectStore(tmp_path / "daytona.db")
+async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("voice", "Voice AI")
     fake = FakeClient()
     manager = DaytonaManager(store, fake)
@@ -167,14 +167,14 @@ async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_idle_monitor_stops_and_reuses_the_same_sandbox(tmp_path):
-    store = ProjectStore(tmp_path / "idle.db")
+async def test_idle_monitor_stops_and_reuses_the_same_sandbox(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("idle", "Idle project", idle_timeout_minutes=1)
     client = FakeClient()
     manager = DaytonaManager(
         store, client, idle_timeout_minutes=1, idle_check_interval_seconds=5
     )
-    _mcp, _store, runtime = create_server(str(tmp_path / "unused-idle.db"), manager=manager)
+    _mcp, _store, runtime = create_server(postgres_url, manager=manager)
     token, opened_workspace = await runtime.open("idle")
     original_id = client.sandbox.id
 
@@ -198,8 +198,8 @@ async def test_idle_monitor_stops_and_reuses_the_same_sandbox(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_idle_monitor_does_not_stop_a_sandbox_with_active_work(tmp_path):
-    store = ProjectStore(tmp_path / "busy.db")
+async def test_idle_monitor_does_not_stop_a_sandbox_with_active_work(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("busy", "Busy project", idle_timeout_minutes=1)
     client = FakeClient()
     manager = DaytonaManager(store, client, idle_timeout_minutes=1)
@@ -216,11 +216,11 @@ async def test_idle_monitor_does_not_stop_a_sandbox_with_active_work(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_metadata_only_session_access_does_not_reset_sandbox_idle_timer(tmp_path):
-    store = ProjectStore(tmp_path / "metadata-only.db")
+async def test_metadata_only_session_access_does_not_reset_sandbox_idle_timer(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("metadata", "Metadata project")
     manager = DaytonaManager(store, FakeClient(), idle_timeout_minutes=15)
-    _mcp, _store, runtime = create_server(str(tmp_path / "unused-metadata.db"), manager=manager)
+    _mcp, _store, runtime = create_server(postgres_url, manager=manager)
 
     token, _opened = await runtime.open("metadata")
     store.touch_project("metadata", at=1234.5)
@@ -232,8 +232,8 @@ async def test_metadata_only_session_access_does_not_reset_sandbox_idle_timer(tm
     assert store.get_project("metadata")["last_activity_at"] > 1234.5
 
 
-def test_idle_policy_updates_existing_projects_and_can_be_disabled(tmp_path):
-    store = ProjectStore(tmp_path / "idle-policy.db")
+def test_idle_policy_updates_existing_projects_and_can_be_disabled(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("policy", "Policy project")
 
     manager = DaytonaManager(store, FakeClient(), idle_timeout_minutes=20)
@@ -249,9 +249,9 @@ def test_idle_policy_updates_existing_projects_and_can_be_disabled(tmp_path):
     assert project["auto_shutdown"] == 0
 
 
-def test_idle_timeout_is_read_from_environment_and_zero_disables_auto_stop(tmp_path, monkeypatch):
+def test_idle_timeout_is_read_from_environment_and_zero_disables_auto_stop(tmp_path, monkeypatch, postgres_url):
     monkeypatch.setenv("DAYTONA_IDLE_TIMEOUT_MINUTES", "20")
-    store = ProjectStore(tmp_path / "idle-env.db")
+    store = ProjectStore(postgres_url)
     manager = DaytonaManager(store, FakeClient())
     assert manager.idle_timeout_minutes == 20
 
@@ -260,7 +260,7 @@ def test_idle_timeout_is_read_from_environment_and_zero_disables_auto_stop(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path):
+async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path, postgres_url):
     class MissingSandboxError(Exception):
         status_code = 404
 
@@ -268,7 +268,7 @@ async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path)
         async def get(self, _sandbox_id):
             raise MissingSandboxError("sandbox not found")
 
-    store = ProjectStore(tmp_path / "stale.db")
+    store = ProjectStore(postgres_url)
     store.create_project("demo", "Demo", "https://github.com/acme/demo.git")
     store.set_sandbox("demo", "deleted-sandbox", "/old/workspace")
     store.mark_repository_initialized("demo")
@@ -286,7 +286,7 @@ async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_open_project_clones_private_repo_into_safe_subdirectory_and_reports_access(tmp_path):
+async def test_open_project_clones_private_repo_into_safe_subdirectory_and_reports_access(tmp_path, postgres_url):
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                     serialization.NoEncryption()).decode()
@@ -300,13 +300,13 @@ async def test_open_project_clones_private_repo_into_safe_subdirectory_and_repor
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         github = GitHubApp(app_id="123", installation_id="456", private_key=pem,
                            allowed_repositories="acme/private-repo", http_client=http)
-        store = ProjectStore(tmp_path / "clone.db")
+        store = ProjectStore(postgres_url)
         store.create_project("demo", "Demo", "https://github.com/acme/private-repo.git")
         client = FakeClient()
         manager = DaytonaManager(store, client)
         _, root = await manager.get_project_sandbox("demo")
         client.sandbox.fs.files[f"{root}/scaffold.py"] = b"preserve me"
-        mcp, _store, _runtime = create_server(str(tmp_path / "unused.db"), manager=manager,
+        mcp, _store, _runtime = create_server(postgres_url, manager=manager,
                                                github_app=github)
 
         result = await (await mcp.get_tool("open_project")).fn("demo")
@@ -325,8 +325,8 @@ async def test_open_project_clones_private_repo_into_safe_subdirectory_and_repor
 
 
 @pytest.mark.asyncio
-async def test_runtime_command_executes_in_sandbox_project_root(tmp_path):
-    store = ProjectStore(tmp_path / "daytona.db")
+async def test_runtime_command_executes_in_sandbox_project_root(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("demo", "Demo")
     client = FakeClient()
     manager = DaytonaManager(store, client)
@@ -336,15 +336,15 @@ async def test_runtime_command_executes_in_sandbox_project_root(tmp_path):
     assert client.sandbox.calls == [("python -V", path, 20)]
 
 
-def test_create_server_exposes_standalone_tools(tmp_path):
-    mcp, store, _runtime = create_server(str(tmp_path / "db.sqlite"))
+def test_create_server_exposes_standalone_tools(tmp_path, postgres_url):
+    mcp, store, _runtime = create_server(postgres_url)
     assert store.list_projects() == []
     assert mcp.name == "Savira Nexus MCP"
 
 
 @pytest.mark.asyncio
-async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(tmp_path):
-    mcp, _store, _runtime = create_server(str(tmp_path / "catalog.db"))
+async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(tmp_path, postgres_url):
+    mcp, _store, _runtime = create_server(postgres_url)
     tools = await mcp.list_tools()
     names = {tool.name for tool in tools}
     assert {"list_projects", "create_project", "open_project", "read_file", "execute_command"} <= names
@@ -359,11 +359,11 @@ async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(
 
 
 @pytest.mark.asyncio
-async def test_sandbox_tool_views_and_delete_requires_exact_sandbox_id(tmp_path):
-    store = ProjectStore(tmp_path / "lifecycle.db")
+async def test_sandbox_tool_views_and_delete_requires_exact_sandbox_id(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("demo", "Demo")
     manager = DaytonaManager(store, FakeClient())
-    mcp, _store, runtime = create_server(str(tmp_path / "lifecycle-unused.db"), manager=manager)
+    mcp, _store, runtime = create_server(postgres_url, manager=manager)
     token, _ = await runtime.open("demo")
     info = await (await mcp.get_tool("get_sandbox_info")).fn(token)
     state = await (await mcp.get_tool("get_sandbox_state")).fn(token)
@@ -389,8 +389,8 @@ async def test_sandbox_tool_views_and_delete_requires_exact_sandbox_id(tmp_path)
         await (await mcp.get_tool("cleanup_project")).fn(token, "delete", "wrong-id")
 
 
-def test_clear_sandbox_resets_project_association_and_clone_state(tmp_path):
-    store = ProjectStore(tmp_path / "clear.db")
+def test_clear_sandbox_resets_project_association_and_clone_state(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     store.create_project("demo", "Demo", "https://github.com/acme/demo.git")
     store.set_sandbox("demo", "sbx-123", "/home/daytona/projects/demo")
     store.mark_repository_initialized("demo")
@@ -492,8 +492,8 @@ def test_configured_git_identity_requires_fastmcp_environment_variables(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_manager_enforces_global_running_sandbox_cap(tmp_path):
-    store = ProjectStore(tmp_path / "capacity.db")
+async def test_manager_enforces_global_running_sandbox_cap(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
     for index in range(5):
         project_id = f"existing-{index}"
         store.create_project(project_id, project_id)

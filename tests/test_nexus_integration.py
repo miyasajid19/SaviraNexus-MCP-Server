@@ -82,8 +82,8 @@ def test_nexus_api_rejects_unsupported_gateway_url_scheme():
 
 
 @pytest.mark.asyncio
-async def test_create_server_registers_nexus_agent_tools(tmp_path):
-    mcp, _store, _runtime = create_server(str(tmp_path / "nexus-tools.db"))
+async def test_create_server_registers_nexus_agent_tools(postgres_url):
+    mcp, _store, _runtime = create_server(postgres_url)
     for name in (
         "nexus_start_agent_session",
         "nexus_switch_task",

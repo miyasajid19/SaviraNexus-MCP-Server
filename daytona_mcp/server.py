@@ -73,13 +73,12 @@ class WorkspaceRuntime:
 
 
 def create_server(
-    database_path: str = "./data/daytona-mcp.sqlite3",
+    database_url: str,
     manager: DaytonaManager | None = None,
     github_app: GitHubApp | None = None,
     nexus_api: SaviraNexusAPI | None = None,
-    legacy_sqlite_path: str | Path | None = None,
 ) -> tuple[FastMCP, ProjectStore, WorkspaceRuntime]:
-    store = manager.store if manager else ProjectStore(database_path, legacy_sqlite_path=legacy_sqlite_path)
+    store = manager.store if manager else ProjectStore(database_url)
     daytona = manager or DaytonaManager(store)
     runtime = WorkspaceRuntime(daytona)
     nexus = nexus_api or SaviraNexusAPI()

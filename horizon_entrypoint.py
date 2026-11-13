@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 
+from daytona_mcp.database import resolve_postgres_database
 from daytona_mcp.nexus import SaviraNexusAPI
 from daytona_mcp.server import create_server
 
@@ -18,14 +18,8 @@ if os.environ.get("DAYTONA_MCP_HORIZON_AUTH_ENABLED", "").strip().lower() != "tr
         "DAYTONA_MCP_HORIZON_AUTH_ENABLED=true in the deployment environment."
     )
 
-project_dir = Path(__file__).resolve().parent
-# Horizon's application directory can be read-only. Use in-memory storage by
-# default there; self-hosted server.py keeps its local SQLite default.
-database = os.environ.get("DAYTONA_MCP_DATABASE", ":memory:")
-if database != ":memory:":
-    database_path = Path(database)
-    if not database_path.is_absolute():
-        database = str((project_dir / database_path).resolve())
+# Use the same durable PostgreSQL registry in Horizon and self-hosted deployments.
+database_url = resolve_postgres_database()
 
 nexus_api = SaviraNexusAPI()
 if not nexus_api.base_url:
@@ -44,4 +38,4 @@ else:
         urlsplit(nexus_api.base_url).hostname,
     )
 
-mcp, _store, _runtime = create_server(database, nexus_api=nexus_api)
+mcp, _store, _runtime = create_server(database_url, nexus_api=nexus_api)

@@ -10,7 +10,7 @@ The sibling Local Filesystem MCP remains an independent product for the laptop. 
 
 The local project is FastMCP 4.1.6 with tool modules for project/workspace selection, directories, bounded file reads/writes, targeted edits, filename search, terminal subprocesses, diff approval/revert, document extraction/PDF generation, SMTP email, image description, workspace skills, voice, notification, and MCP Apps UI. It binds HTTP `/mcp`; the current local endpoint has no authentication and must not be exposed as this service's cloud endpoint.
 
-This standalone service reuses the user-facing concepts and tool names where useful, but its adapters call Daytona's SDK (`sandbox.fs` and `sandbox.process`) rather than local `Path` or local `subprocess`. Daytona sandboxes are persistent across stop/start according to Daytona's documentation. This application persists project-to-sandbox IDs in SQLite for local/single-instance development and documents PostgreSQL as the production deployment store.
+This standalone service reuses the user-facing concepts and tool names where useful, but its adapters call Daytona's SDK (`sandbox.fs` and `sandbox.process`) rather than local `Path` or local `subprocess`. Daytona sandboxes are persistent across stop/start according to Daytona's documentation. Both server entrypoints and all tests use PostgreSQL as the sole durable project registry. There is no alternate database backend or in-memory fallback.
 
 ## Runtime layout
 
