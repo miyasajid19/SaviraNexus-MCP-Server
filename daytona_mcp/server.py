@@ -54,11 +54,22 @@ class WorkspaceRuntime:
         self.sessions[token] = session
         return token, session
 
-    def get(self, token: str) -> OpenWorkspace:
+    def get(self, token: str, *, touch_activity: bool = True) -> OpenWorkspace:
         try:
-            return self.sessions[token]
+            session = self.sessions[token]
         except KeyError as exc:
             raise ValueError("Invalid workspace_session. Call open_project to open a project.") from exc
+        if touch_activity:
+            if self.manager.is_project_stopping(session.project_id):
+                raise ValueError(
+                    "This sandbox is being stopped after inactivity. Call open_project again to resume it."
+                )
+            if self.manager.is_auto_stopped(session.project_id):
+                raise ValueError(
+                    "This sandbox was stopped after inactivity. Call open_project again to restart the same sandbox."
+                )
+            self.manager.touch_project(session.project_id)
+        return session
 
 
 def create_server(
@@ -77,12 +88,32 @@ def create_server(
     edits = FileEditStore()
     terminal = DaytonaTerminal()
     advanced_cleanup = None
+    advanced_has_active_ptys = lambda _sessions: False
+
+    def project_has_active_work(project_id: str) -> bool:
+        workspace_sessions = {
+            token for token, session in runtime.sessions.items()
+            if session.project_id == project_id
+        }
+        return (
+            terminal.has_active_commands(workspace_sessions)
+            or advanced_has_active_ptys(workspace_sessions)
+        )
 
     @fastmcp_lifespan
     async def lifespan(_server):
+        idle_monitor_task = None
         try:
+            daytona.apply_idle_policy()
+            if daytona.idle_timeout_minutes > 0:
+                idle_monitor_task = asyncio.create_task(
+                    daytona.monitor_idle_sandboxes(project_has_active_work)
+                )
             yield {}
         finally:
+            if idle_monitor_task is not None:
+                idle_monitor_task.cancel()
+                await asyncio.gather(idle_monitor_task, return_exceptions=True)
             try:
                 if advanced_cleanup:
                     await advanced_cleanup()
@@ -146,7 +177,14 @@ Important behavior:
         validate_git_branch(default_branch)
         if repo_url:
             parse_github_repository(repo_url)
-        return store.create_project(project_id, name, repo_url, default_branch)
+        return store.create_project(
+            project_id,
+            name,
+            repo_url,
+            default_branch,
+            idle_timeout_minutes=daytona.idle_timeout_minutes,
+            auto_shutdown=daytona.idle_timeout_minutes > 0,
+        )
 
     async def ensure_repository_checkout(session: OpenWorkspace, project: dict[str, Any]) -> dict[str, Any]:
         if not project or not project.get("repo_url"):
@@ -262,6 +300,20 @@ Important behavior:
 - Workflow: call list_projects first if the project ID is unknown. This opens or reuses the persistent sandbox, verifies/clones its registered repository when configured, and returns the workspace_session required by project-scoped tools."""
         lock = project_open_locks.setdefault(project_id, asyncio.Lock())
         async with lock:
+            project_record = store.get_project(project_id)
+            if project_record and project_record.get("sandbox_id") and nexus.configured:
+                try:
+                    ownership = await nexus.get_sandbox_ownership(project_record["sandbox_id"])
+                except RuntimeError as exc:
+                    if "HTTP 404" not in str(exc):
+                        raise
+                else:
+                    if ownership.get("occupied"):
+                        raise ValueError(
+                            "This sandbox is currently owned by another agent session. "
+                            "Use nexus_start_agent_session and nexus_switch_task to select work, "
+                            "or wait until its owner releases the sandbox."
+                        )
             token, session = await runtime.open(project_id)
             try:
                 project = store.get_project(project_id)
@@ -1204,5 +1256,7 @@ Important behavior:
                 "message": result.get("message"), "sha": result.get("sha")}
 
     register_nexus_tools(mcp, runtime, nexus)
-    advanced_cleanup = register_advanced_tools(mcp, daytona, runtime, terminal)
+    advanced_cleanup, advanced_has_active_ptys = register_advanced_tools(
+        mcp, daytona, runtime, terminal
+    )
     return mcp, store, runtime

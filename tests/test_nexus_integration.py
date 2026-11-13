@@ -64,6 +64,8 @@ async def test_nexus_api_refuses_to_run_without_service_configuration():
 async def test_create_server_registers_nexus_agent_tools(tmp_path):
     mcp, _store, _runtime = create_server(str(tmp_path / "nexus-tools.db"))
     for name in (
+        "nexus_start_agent_session",
+        "nexus_switch_task",
         "nexus_check_config_files",
         "nexus_register_task",
         "nexus_create_ticket",
@@ -192,57 +194,62 @@ async def test_config_check_rejects_paths_outside_project():
 
 
 @pytest.mark.asyncio
-async def test_nexus_api_consumes_task_scoped_redis_inbox_and_replies_to_operator():
-    class FakePipeline:
-        def __init__(self, redis):
-            self.redis = redis
-            self.count = 0
-
-        def lpop(self, key):
-            self.key = key
-            self.count += 1
-            return self
-
-        async def execute(self):
-            assert self.key == "savira:nexus:sandbox:sandbox-456:task:task-123:inbox"
-            return [self.redis.items.pop(0) if self.redis.items else None for _ in range(self.count)]
-
-    class FakeRedis:
-        def __init__(self):
-            self.items = [json.dumps({
-                "id": "msg-1", "task_id": "task-123",
-                "speaker": "operator", "content": "Progress?"
-            })]
-
-        def pipeline(self, transaction=True):
-            assert transaction is True
-            return FakePipeline(self)
-
+async def test_nexus_api_starts_sessions_switches_tasks_and_scopes_messages():
     seen = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         body = await request.aread()
         seen.append((request.method, request.url.path, dict(request.url.params), body.decode()))
+        if request.url.path.endswith("/sessions/start"):
+            return httpx.Response(200, json={
+                "agent_id": "agent-1", "agent_session_id": "chat-session-1",
+                "sandboxes": [], "tasks": [], "selection_required": True,
+            })
+        if request.url.path.endswith("/sessions/switch"):
+            return httpx.Response(200, json={
+                "agent_session_id": "chat-session-1",
+                "active_task": {"id": "task-123", "status": "running"},
+            })
+        if request.method == "GET":
+            return httpx.Response(200, json=[{
+                "id": "msg-1", "task_id": "task-123",
+                "speaker": "operator", "content": "Progress?",
+            }])
         return httpx.Response(200, json={
-            "id": "msg-2", "speaker": "agent", "content": "Homepage is done."
+            "id": "msg-2", "speaker": "agent", "content": "Homepage is done.",
         })
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         api = SaviraNexusAPI(
             base_url="https://nexus.example", token="test-token", http_client=http
         )
-        api.redis_url = "redis://localhost:6379/0"
-        api._redis = FakeRedis()
+        started = await api.start_agent_session(
+            agent_id="agent-1", agent_session_id="chat-session-1"
+        )
+        selected = await api.switch_agent_task(
+            agent_id="agent-1", agent_session_id="chat-session-1",
+            task_id="task-123", sandbox_external_id="sandbox-456",
+        )
         inbox = await api.poll_task_inbox(
-            task_id="task-123", sandbox_external_id="sandbox-456", limit=5
+            task_id="task-123", sandbox_external_id="sandbox-456",
+            agent_session_id="chat-session-1", limit=5,
         )
         reply = await api.reply_to_task_message(
             task_id="task-123", sandbox_external_id="sandbox-456",
-            content="Homepage is done."
+            agent_session_id="chat-session-1", content="Homepage is done.",
         )
 
+    assert started["selection_required"] is True
+    assert selected["active_task"]["id"] == "task-123"
     assert inbox[0]["content"] == "Progress?"
     assert reply["speaker"] == "agent"
-    assert seen[0][0] == "POST"
-    assert seen[0][1] == "/api/v1/agent/tasks/task-123/messages"
-    assert json.loads(seen[0][3]) == {"content": "Homepage is done."}
+    assert seen[0][0:2] == ("POST", "/api/v1/agent/sessions/start")
+    assert json.loads(seen[0][3]) == {
+        "agent_id": "agent-1", "agent_session_id": "chat-session-1"
+    }
+    assert seen[1][0:2] == ("POST", "/api/v1/agent/sessions/switch")
+    assert json.loads(seen[1][3])["task_id"] == "task-123"
+    assert seen[2][0:2] == ("GET", "/api/v1/agent/tasks/task-123/inbox")
+    assert seen[2][2]["agent_session_id"] == "chat-session-1"
+    assert seen[3][0:2] == ("POST", "/api/v1/agent/tasks/task-123/messages")
+    assert seen[3][2]["agent_session_id"] == "chat-session-1"

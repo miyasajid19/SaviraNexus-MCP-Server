@@ -64,6 +64,7 @@ def test_legacy_sqlite_import_is_idempotent_and_keeps_sandbox_mapping(tmp_path):
     assert project["repository_initialized"] == 1
     assert project["sandbox_state"] is None
     assert project["current_branch"] is None
+    assert project["last_activity_at"] > 0
     assert task["status"] == "succeeded"
     assert task["output"] == "done"
     store.close()
@@ -99,6 +100,7 @@ def test_existing_sqlite_schema_is_upgraded_in_place(tmp_path):
     assert project["sandbox_state"] == "started"
     assert project["current_branch"] == "main"
     assert project["metadata"] == "{}"
+    assert project["last_activity_at"] > 0
     store.close()
 
 
@@ -115,3 +117,14 @@ def test_sandbox_state_name_normalizes_sdk_enum_and_string():
     assert sandbox_state_name(SimpleNamespace(state=SandboxState.started)) == "started"
     assert sandbox_state_name(SimpleNamespace(state="SandboxState.STARTED")) == "started"
     assert sandbox_state_name(SimpleNamespace(state=None), "unknown") == "unknown"
+
+
+def test_project_last_activity_timestamp_survives_store_reopen(tmp_path):
+    database = tmp_path / "activity.sqlite3"
+    store = ProjectStore(database)
+    store.create_project("demo", "Demo")
+    store.touch_project("demo", at=1234.5)
+
+    reopened = ProjectStore(database)
+
+    assert reopened.get_project("demo")["last_activity_at"] == 1234.5

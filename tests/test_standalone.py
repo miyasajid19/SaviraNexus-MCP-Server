@@ -167,6 +167,99 @@ async def test_manager_persists_and_reuses_daytona_sandbox(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_idle_monitor_stops_and_reuses_the_same_sandbox(tmp_path):
+    store = ProjectStore(tmp_path / "idle.db")
+    store.create_project("idle", "Idle project", idle_timeout_minutes=1)
+    client = FakeClient()
+    manager = DaytonaManager(
+        store, client, idle_timeout_minutes=1, idle_check_interval_seconds=5
+    )
+    _mcp, _store, runtime = create_server(str(tmp_path / "unused-idle.db"), manager=manager)
+    token, opened_workspace = await runtime.open("idle")
+    original_id = client.sandbox.id
+
+    store.touch_project("idle", at=100)
+    stopped = await manager.stop_idle_sandboxes_once(now=161)
+
+    assert stopped == ["idle"]
+    assert client.sandbox.state == "stopped"
+    assert manager.is_auto_stopped("idle")
+    # Nexus task/ticket polling only needs the saved sandbox identity, not a running sandbox.
+    assert runtime.get(token, touch_activity=False).project_id == "idle"
+    with pytest.raises(ValueError, match="stopped after inactivity"):
+        runtime.get(token)
+
+    resumed, resumed_workspace = await manager.get_project_sandbox("idle")
+    assert resumed.id == original_id
+    assert resumed.state == "started"
+    assert resumed_workspace == opened_workspace.path
+    assert client.created == 1
+    assert not manager.is_auto_stopped("idle")
+
+
+@pytest.mark.asyncio
+async def test_idle_monitor_does_not_stop_a_sandbox_with_active_work(tmp_path):
+    store = ProjectStore(tmp_path / "busy.db")
+    store.create_project("busy", "Busy project", idle_timeout_minutes=1)
+    client = FakeClient()
+    manager = DaytonaManager(store, client, idle_timeout_minutes=1)
+    await manager.get_project_sandbox("busy")
+    store.touch_project("busy", at=100)
+
+    stopped = await manager.stop_idle_sandboxes_once(
+        is_busy=lambda _project_id: True,
+        now=161,
+    )
+
+    assert stopped == []
+    assert client.sandbox.state == "started"
+
+
+@pytest.mark.asyncio
+async def test_metadata_only_session_access_does_not_reset_sandbox_idle_timer(tmp_path):
+    store = ProjectStore(tmp_path / "metadata-only.db")
+    store.create_project("metadata", "Metadata project")
+    manager = DaytonaManager(store, FakeClient(), idle_timeout_minutes=15)
+    _mcp, _store, runtime = create_server(str(tmp_path / "unused-metadata.db"), manager=manager)
+
+    token, _opened = await runtime.open("metadata")
+    store.touch_project("metadata", at=1234.5)
+
+    runtime.get(token, touch_activity=False)
+    assert store.get_project("metadata")["last_activity_at"] == 1234.5
+
+    runtime.get(token)
+    assert store.get_project("metadata")["last_activity_at"] > 1234.5
+
+
+def test_idle_policy_updates_existing_projects_and_can_be_disabled(tmp_path):
+    store = ProjectStore(tmp_path / "idle-policy.db")
+    store.create_project("policy", "Policy project")
+
+    manager = DaytonaManager(store, FakeClient(), idle_timeout_minutes=20)
+    manager.apply_idle_policy()
+    project = store.get_project("policy")
+    assert project["idle_timeout_minutes"] == 20
+    assert project["auto_shutdown"] == 1
+
+    disabled = DaytonaManager(store, FakeClient(), idle_timeout_minutes=0)
+    disabled.apply_idle_policy()
+    project = store.get_project("policy")
+    assert project["idle_timeout_minutes"] == 0
+    assert project["auto_shutdown"] == 0
+
+
+def test_idle_timeout_is_read_from_environment_and_zero_disables_auto_stop(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAYTONA_IDLE_TIMEOUT_MINUTES", "20")
+    store = ProjectStore(tmp_path / "idle-env.db")
+    manager = DaytonaManager(store, FakeClient())
+    assert manager.idle_timeout_minutes == 20
+
+    disabled = DaytonaManager(store, FakeClient(), idle_timeout_minutes=0)
+    assert disabled.idle_timeout_minutes == 0
+
+
+@pytest.mark.asyncio
 async def test_manager_recovers_when_saved_daytona_sandbox_was_deleted(tmp_path):
     class MissingSandboxError(Exception):
         status_code = 404
@@ -256,10 +349,12 @@ async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(
     names = {tool.name for tool in tools}
     assert {"list_projects", "create_project", "open_project", "read_file", "execute_command"} <= names
     assert {
+        "nexus_start_agent_session", "nexus_switch_task",
         "nexus_register_task", "nexus_create_ticket", "nexus_get_ticket",
         "nexus_get_task_control", "nexus_check_task_inbox", "nexus_reply_to_task_message",
+        "nexus_release_sandbox",
     } <= names
-    assert len(tools) == 143
+    assert len(tools) == 146
     assert all(tool.description and isinstance(tool.parameters, dict) for tool in tools)
 
 
@@ -393,3 +488,25 @@ def test_configured_git_identity_requires_fastmcp_environment_variables(monkeypa
     monkeypatch.setenv("GIT_USERNAME", "bad\nname")
     with pytest.raises(ValueError, match="single line"):
         configured_git_identity()
+
+
+
+@pytest.mark.asyncio
+async def test_manager_enforces_global_running_sandbox_cap(tmp_path):
+    store = ProjectStore(tmp_path / "capacity.db")
+    for index in range(5):
+        project_id = f"existing-{index}"
+        store.create_project(project_id, project_id)
+        store.set_sandbox(project_id, f"sbx-{index}", f"/workspace/{project_id}")
+
+    class CapacityClient(FakeClient):
+        async def get(self, sandbox_id):
+            return type("RemoteSandbox", (), {"id": sandbox_id, "state": "started"})()
+
+    client = CapacityClient()
+    store.create_project("sixth", "Sixth project")
+    manager = DaytonaManager(store, client, max_running_sandboxes=5)
+
+    with pytest.raises(RuntimeError, match="capacity reached: 5/5"):
+        await manager.get_project_sandbox("sixth")
+    assert client.created == 0

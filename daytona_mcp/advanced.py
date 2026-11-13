@@ -66,6 +66,7 @@ class PtyRecord:
     error: str | None = None
     reader: asyncio.Task | None = None
     started_at: float = field(default_factory=time.time)
+    last_activity_at: float = field(default_factory=time.time)
 
 
 class AdvancedRuntime:
@@ -518,6 +519,7 @@ Important behavior:
             text = data.decode("utf-8", errors="replace")
             record = rec_holder.get("record")
             if record:
+                record.last_activity_at = time.time()
                 record.output.append(text)
                 record.output_chars += len(text)
                 while record.output_chars > 500_000 and record.output:
@@ -588,7 +590,9 @@ Important behavior:
             raise ValueError("Unknown or inaccessible pty_id")
         if len(data) > 65536:
             raise ValueError("PTY input exceeds 65536 characters")
+        opened(workspace_session)
         await record.handle.send_input(data)
+        record.last_activity_at = time.time()
         return {"pty_id": pty_id, "sent_chars": len(data), "status": record.status}
 
     @mcp.tool
@@ -612,6 +616,8 @@ Important behavior:
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
+        opened(workspace_session)
+        record.last_activity_at = time.time()
         joined = "".join(record.output)
         text = joined[-max_chars:]
         return {"pty_id": pty_id, "status": record.status, "output": text,
@@ -638,8 +644,10 @@ Important behavior:
             raise ValueError("Unknown or inaccessible pty_id")
         if not 1 <= rows <= 300 or not 1 <= cols <= 500:
             raise ValueError("rows must be 1-300 and cols 1-500")
+        opened(workspace_session)
         from daytona import PtySize
         info = await record.handle.resize(PtySize(rows=rows, cols=cols))
+        record.last_activity_at = time.time()
         return {"pty_id": pty_id, "session": _dump(info)}
 
     @mcp.tool
@@ -660,6 +668,7 @@ Important behavior:
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
+        opened(workspace_session)
         if record.status not in _PTY_TERMINAL_STATES:
             try:
                 await record.handle.kill()
@@ -687,6 +696,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+        opened(workspace_session)
         local = [{"pty_id": p.session_id, "status": p.status, "started_at": p.started_at,
                   "buffered_chars": p.output_chars, "source": "mcp"} for p in state.ptys.values()
                  if p.workspace_session == workspace_session and p.status not in _PTY_TERMINAL_STATES]
@@ -2263,6 +2273,18 @@ Important behavior:
                     "commands_executed": [], "errors": [], "warnings": [], "preview_url": None, **result}
         raise ValueError("action must be stop or delete")
 
+    def has_active_pty_sessions(workspace_sessions: set[str]) -> bool:
+        idle_window = manager.idle_timeout_minutes * 60
+        if idle_window <= 0:
+            return False
+        current_time = time.time()
+        return any(
+            record.workspace_session in workspace_sessions
+            and record.status not in _PTY_TERMINAL_STATES
+            and current_time - record.last_activity_at < idle_window
+            for record in state.ptys.values()
+        )
+
     async def shutdown() -> None:
         await terminal.close()
         for record in list(state.ptys.values()):
@@ -2285,4 +2307,4 @@ Important behavior:
         state.ptys.clear()
         state.lsps.clear()
 
-    return shutdown
+    return shutdown, has_active_pty_sessions

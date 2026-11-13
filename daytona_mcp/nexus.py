@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import PurePosixPath
 from typing import Any, Literal
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from redis.asyncio import Redis
@@ -228,39 +228,77 @@ class SaviraNexusAPI:
             payload={"content": content},
         )
 
-    async def poll_task_inbox(
-        self, *, task_id: str, sandbox_external_id: str, limit: int = 20
-    ) -> list[dict[str, Any]]:
-        """Atomically consume pending messages from this task's durable Redis queue."""
-        if not self.redis_url:
-            raise RuntimeError(
-                "Task inbox queue is not configured. Set SAVIRA_NEXUS_REDIS_URL "
-                "to the same Redis instance used by the Savira Nexus backend."
-            )
-        if self._redis is None:
-            self._redis = Redis.from_url(self.redis_url, decode_responses=True)
-        queue_key = (
-            f"savira:nexus:sandbox:{sandbox_external_id}:task:{task_id}:inbox"
+    async def start_agent_session(
+        self, *, agent_id: str, agent_session_id: str | None = None
+    ) -> dict[str, Any]:
+        session_id = agent_session_id or str(uuid4())
+        return await self._request(
+            "POST",
+            "/api/v1/agent/sessions/start",
+            payload={"agent_id": agent_id, "agent_session_id": session_id},
         )
-        pipe = self._redis.pipeline(transaction=True)
-        for _ in range(max(1, min(limit, 100))):
-            pipe.lpop(queue_key)
-        raw_items = await pipe.execute()
-        messages = []
-        for raw in raw_items:
-            if raw:
-                item = json.loads(raw)
-                if item.get("task_id") == task_id:
-                    messages.append(item)
-        return messages
+
+    async def switch_agent_task(
+        self, *, agent_id: str, agent_session_id: str, task_id: str,
+        sandbox_external_id: str, take_over: bool = False,
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/api/v1/agent/sessions/switch",
+            payload={
+                "agent_id": agent_id,
+                "agent_session_id": agent_session_id,
+                "task_id": task_id,
+                "sandbox_external_id": sandbox_external_id,
+                "take_over": take_over,
+            },
+        )
+
+    async def get_sandbox_ownership(self, sandbox_external_id: str) -> dict[str, Any]:
+        return await self._request(
+            "GET",
+            f"/api/v1/agent/sandboxes/{quote(sandbox_external_id, safe='')}/ownership",
+        )
+
+    async def release_agent_sandbox(
+        self, *, agent_id: str, agent_session_id: str, sandbox_external_id: str
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/api/v1/agent/sessions/release-sandbox",
+            payload={
+                "agent_id": agent_id,
+                "agent_session_id": agent_session_id,
+                "sandbox_external_id": sandbox_external_id,
+            },
+        )
+
+    async def poll_task_inbox(
+        self, *, task_id: str, sandbox_external_id: str,
+        agent_session_id: str, limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Consume only the active task's inbox; the backend validates session ownership."""
+        return await self._request(
+            "GET",
+            f"/api/v1/agent/tasks/{quote(task_id, safe='')}/inbox",
+            params={
+                "sandbox_external_id": sandbox_external_id,
+                "agent_session_id": agent_session_id,
+                "limit": str(max(1, min(limit, 100))),
+            },
+        )
 
     async def reply_to_task_message(
-        self, *, task_id: str, sandbox_external_id: str, content: str
+        self, *, task_id: str, sandbox_external_id: str,
+        agent_session_id: str, content: str,
     ) -> dict[str, Any]:
         return await self._request(
             "POST",
             f"/api/v1/agent/tasks/{quote(task_id, safe='')}/messages",
-            params={"sandbox_external_id": sandbox_external_id},
+            params={
+                "sandbox_external_id": sandbox_external_id,
+                "agent_session_id": agent_session_id,
+            },
             payload={"content": content},
         )
 
@@ -275,6 +313,131 @@ class SaviraNexusAPI:
 
 def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     """Register agent-facing Savira Nexus tools on the Daytona-backed MCP server."""
+
+    def project_for_sandbox(sandbox_external_id: str) -> dict[str, Any] | None:
+        return next(
+            (item for item in runtime.manager.store.list_projects()
+             if item.get("sandbox_id") == sandbox_external_id),
+            None,
+        )
+
+    def revoke_project_workspace_sessions(project_id: str) -> None:
+        for token, opened in list(runtime.sessions.items()):
+            if opened.project_id == project_id:
+                runtime.sessions.pop(token, None)
+
+    @mcp.tool
+    async def nexus_start_agent_session(
+        agent_id: str, agent_session_id: str | None = None
+    ) -> dict[str, Any]:
+        """Start a new chat-scoped agent session and show available sandboxes and queued tasks.
+
+When to use: Call automatically at the beginning of every new chat before opening a project or starting work. Show the returned sandboxes and tasks to the user and ask which sandbox/task to use, or whether to create a new task with an isolated sandbox. Do not begin work until the user chooses. If agent_session_id is omitted, the server creates one; reuse the returned ID for all later task operations in this chat.
+
+Arguments:
+- agent_id (str; required): Stable identifier/name for this agent.
+- agent_session_id (str | None; optional): Existing chat session ID to restore. Omit for a new chat.
+
+Returns: Agent session ID, current task (if restored), available sandboxes, and tasks with ownership information."""
+        result = await api.start_agent_session(
+            agent_id=agent_id, agent_session_id=agent_session_id
+        )
+        local_projects = runtime.manager.store.list_projects()
+        local_by_sandbox = {
+            item.get("sandbox_id"): item for item in local_projects if item.get("sandbox_id")
+        }
+        result["sandboxes"] = [
+            {
+                **item,
+                "daytona_project_id": (
+                    local_by_sandbox.get(item["external_id"], {}).get("project_id")
+                    if item["external_id"] in local_by_sandbox else None
+                ),
+                "available_in_this_mcp": item["external_id"] in local_by_sandbox,
+            }
+            for item in result.get("sandboxes", [])
+        ]
+        if result.get("active_task"):
+            active = result["active_task"]
+            active_sandbox = next(
+                (item for item in result["sandboxes"] if item["id"] == active.get("sandbox_id")),
+                None,
+            )
+            if active_sandbox and active_sandbox.get("daytona_project_id"):
+                token, opened = await runtime.open(active_sandbox["daytona_project_id"])
+                result["workspace"] = {
+                    "workspace_session": token,
+                    "project_id": opened.project_id,
+                    "sandbox_id": opened.sandbox.id,
+                    "workspace_path": opened.path,
+                }
+        return result
+
+    @mcp.tool
+    async def nexus_switch_task(
+        agent_id: str,
+        agent_session_id: str,
+        task_id: str,
+        sandbox_external_id: str,
+        take_over: bool = False,
+    ) -> dict[str, Any]:
+        """Switch this chat's active task. The previous task is paused and its inbox is no longer polled. Sandbox ownership is retained across task switches; this does not release the previous sandbox.
+
+When to use: After the user chooses a task, or explicitly asks to switch to another task. This is the only supported way to change the active task. Never switch merely because another task appears in the queue. The previous task is paused; from then on consume messages only from the newly selected task. If the sandbox is owned by another agent session, do not use take_over to bypass the lock. Ask the owner to finish/release it, or ask the user to arrange an explicit release first.
+
+Arguments:
+- agent_id (str; required): Stable agent identifier used when starting this chat session.
+- agent_session_id (str; required): Exact ID returned by nexus_start_agent_session.
+- task_id (str; required): Task the user selected.
+- sandbox_external_id (str; required): Registered Daytona sandbox external ID assigned to the selected task.
+- take_over (bool; optional): Deprecated compatibility field. It never bypasses sandbox ownership; the current owner must release the sandbox first.
+
+Returns: Active task details, previous paused task, and a fresh workspace_session for the selected sandbox."""
+        project = project_for_sandbox(sandbox_external_id)
+        if project is None:
+            raise ValueError(
+                "This sandbox is not mapped to a project in this Daytona MCP instance. "
+                "Call list_projects and select a sandbox managed by this instance."
+            )
+        result = await api.switch_agent_task(
+            agent_id=agent_id,
+            agent_session_id=agent_session_id,
+            task_id=task_id,
+            sandbox_external_id=sandbox_external_id,
+            take_over=take_over,
+        )
+        token, opened = await runtime.open(project["project_id"])
+        result["workspace"] = {
+            "workspace_session": token,
+            "project_id": opened.project_id,
+            "sandbox_id": opened.sandbox.id,
+            "workspace_path": opened.path,
+        }
+        return result
+
+    @mcp.tool
+    async def nexus_release_sandbox(
+        agent_id: str, agent_session_id: str, sandbox_external_id: str
+    ) -> dict[str, Any]:
+        """Release a sandbox this agent session owns, making it available for another agent.
+
+When to use: Only when the agent has finished all work in this sandbox, or the user explicitly tells the agent to release it. Pausing or switching tasks alone does not release ownership. An explicit release checkpoints any unfinished active task as paused, clears this session's active-task pointer for the sandbox, and preserves the sandbox filesystem.
+
+Arguments:
+- agent_id (str; required): Stable agent identifier.
+- agent_session_id (str; required): Exact session ID returned by nexus_start_agent_session.
+- sandbox_external_id (str; required): Registered Daytona sandbox ID being released.
+
+Returns: Confirmation that ownership was released while the filesystem was preserved."""
+        result = await api.release_agent_sandbox(
+            agent_id=agent_id,
+            agent_session_id=agent_session_id,
+            sandbox_external_id=sandbox_external_id,
+        )
+        project = project_for_sandbox(sandbox_external_id)
+        if project is not None:
+            revoke_project_workspace_sessions(project["project_id"])
+        return result
 
     @mcp.tool
     async def nexus_check_config_files(
@@ -321,7 +484,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.register_task(
             title=title,
             description=description,
@@ -364,7 +527,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.create_ticket(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -394,7 +557,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.get_ticket(
             ticket_id=ticket_id,
             task_id=task_id,
@@ -418,7 +581,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.list_tickets(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -447,12 +610,17 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
-        return await api.report_task_status(
+        session = runtime.get(workspace_session, touch_activity=False)
+        result = await api.report_task_status(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
             status=status,
         )
+        if status in {"completed", "failed", "cancelled"}:
+            ownership = await api.get_sandbox_ownership(session.sandbox.id)
+            if not ownership.get("occupied"):
+                revoke_project_workspace_sessions(session.project_id)
+        return result
 
     @mcp.tool
     async def nexus_request_voice_session(
@@ -474,7 +642,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.request_voice_session(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -496,7 +664,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.get_task_control(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -524,7 +692,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.list_call_messages(
             call_id=call_id,
             task_id=task_id,
@@ -554,7 +722,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.send_call_message(
             call_id=call_id,
             task_id=task_id,
@@ -565,29 +733,21 @@ Important behavior:
 
     @mcp.tool
     async def nexus_claim_next_task(workspace_session: str) -> dict[str, Any] | None:
-        """Claim the oldest queued Savira Nexus task assigned to this Daytona sandbox.
+        """Deprecated: task selection is now explicit and controlled by the user.
 
-When to use: Claim the oldest queued Savira Nexus task assigned to this Daytona sandbox.
+Do not call this tool. At the beginning of a chat call nexus_start_agent_session, show the available tasks, and wait for the user to select one. Then call nexus_switch_task. While a task is active, poll only nexus_check_task_inbox for that task. Never auto-claim another task when a new task appears.
 
-Arguments:
-- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
-
-Returns: dict[str, Any] | None. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
-
-Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
-- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
-        return await api._request(
-            "POST",
-            "/api/v1/agent/tasks/claim",
-            params={"sandbox_external_id": session.sandbox.id},
+This tool remains registered for compatibility but intentionally refuses to claim work."""
+        raise RuntimeError(
+            "Automatic task claiming is disabled. Call nexus_start_agent_session, "
+            "ask the user to choose a task, then call nexus_switch_task. "
+            "Only poll the active task's message inbox until the user explicitly switches."
         )
 
 
     @mcp.tool
     async def nexus_check_task_inbox(
-        workspace_session: str, task_id: str, limit: int = 20
+        workspace_session: str, agent_session_id: str, task_id: str, limit: int = 20
     ) -> list[dict[str, Any]]:
         """Consume messages sent by the operator to this running task.
 
@@ -595,7 +755,8 @@ When to use: Consume messages sent by the operator to this running task.
 
 Arguments:
 - workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
-- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- agent_session_id (str; required): Exact chat session ID returned by nexus_start_agent_session.
+- task_id (str; required): The currently active task ID returned by nexus_switch_task.
 - limit (int; optional; default=20): Maximum number of messages/records to return.
 
 Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
@@ -603,16 +764,17 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.poll_task_inbox(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
+            agent_session_id=agent_session_id,
             limit=limit,
         )
 
     @mcp.tool
     async def nexus_reply_to_task_message(
-        workspace_session: str, task_id: str, content: str
+        workspace_session: str, agent_session_id: str, task_id: str, content: str
     ) -> dict[str, Any]:
         """Reply to the operator in this task's dashboard conversation.
 
@@ -620,17 +782,19 @@ When to use: Reply to the operator in this task's dashboard conversation.
 
 Arguments:
 - workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
-- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
-- content (str; required): Text or payload to write/send. For file writes this is the complete content unless mode says append.
+- agent_session_id (str; required): Exact chat session ID returned by nexus_start_agent_session.
+- task_id (str; required): The currently active task ID returned by nexus_switch_task.
+- content (str; required): Message to send in the active task conversation.
 
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = runtime.get(workspace_session, touch_activity=False)
         return await api.reply_to_task_message(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
+            agent_session_id=agent_session_id,
             content=content,
         )

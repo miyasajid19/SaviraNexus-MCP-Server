@@ -39,9 +39,16 @@ Create `E:\LocalFileServer-MCP\DaytonaMCP\.env` from `.env.example` and set Dayt
 DAYTONA_API_KEY=your_daytona_api_key
 DAYTONA_API_URL=https://app.daytona.io/api
 DAYTONA_TARGET=us
+DAYTONA_MAX_RUNNING_SANDBOXES=5
+DAYTONA_IDLE_TIMEOUT_MINUTES=15
+DAYTONA_IDLE_CHECK_INTERVAL_SECONDS=30
 ```
 
 Set `DAYTONA_API_URL` to `https://app.daytona.io/api` without surrounding quotes in deployment environment settings. The server strips a matching pair of accidental outer quotes and rejects malformed URLs before making a Daytona request.
+
+The MCP enforces a global running-sandbox cap with DAYTONA_MAX_RUNNING_SANDBOXES (5 by default). The cap is checked before creating or restarting a sandbox; when capacity is full, the agent must reuse an existing sandbox or wait until one stops. The count covers sandboxes registered in the shared Daytona project registry.
+
+Project sandboxes automatically stop after the configured idle period (15 minutes by default). DAYTONA_IDLE_TIMEOUT_MINUTES controls the inactivity window; set it to 20 for twenty minutes or 0 to disable auto-stop. DAYTONA_IDLE_CHECK_INTERVAL_SECONDS controls how often the monitor checks (30 seconds by default). Sandbox filesystem, terminal, and other workspace operations reset the timer; Savira Nexus task-queue and ticket polling do not. Running tracked terminal commands and PTYs with recent input/output prevent shutdown; an idle PTY does not keep a sandbox alive forever. Auto-stop uses Daytona's reversible stop operation, not deletion: the sandbox ID, workspace path, repository checkout, and files are preserved, and the next open_project starts that same sandbox again.
 
 ### Private GitHub repositories
 
@@ -101,7 +108,7 @@ For command monitoring, call `open_terminal_session` or run `execute_command`; t
 
 ## Tool catalog
 
-The MCP registers **143 tools**: the original project and file tools, Daytona infrastructure and workflow tools, GitHub repository diagnostics and operations, and Savira Nexus task-coordination tools. `TOOL_REFERENCE.md` lists the current tool descriptions and input schemas.
+The MCP registers **146 tools**: the original project and file tools, Daytona infrastructure and workflow tools, GitHub repository diagnostics and operations, and Savira Nexus task-coordination tools. `TOOL_REFERENCE.md` lists the current tool descriptions and input schemas.
 
 The original **40 registered tools** remain available. The server also registers these tool groups:
 
@@ -125,16 +132,25 @@ Examples:
 
 ```text
 open_project(project_id="demo")
-create_pty(workspace_session="â€¦", cwd=".", rows=30, cols=100)
-send_pty_input(workspace_session="â€¦", pty_id="â€¦", data="python -i\n")
-create_snapshot(workspace_session="â€¦", name="demo-checkpoint")
-run_tests(workspace_session="â€¦")
-get_resource_usage(workspace_session="â€¦")
+create_pty(workspace_session="�", cwd=".", rows=30, cols=100)
+send_pty_input(workspace_session="�", pty_id="�", data="python -i\n")
+create_snapshot(workspace_session="�", name="demo-checkpoint")
+run_tests(workspace_session="�")
+get_resource_usage(workspace_session="�")
 ```
 
 ## Savira Nexus agent integration
 
-The MCP server exposes Savira Nexus tools for task registration and human intervention:
+The MCP server exposes Savira Nexus tools for chat-scoped agent sessions, explicit task switching, and human intervention:
+
+- nexus_start_agent_session is called at the start of each new chat. It returns available sandboxes, selectable tasks, task ownership, and a new chat session ID.
+- nexus_switch_task is called only after the user chooses or explicitly switches tasks. It checkpoints and pauses the previous task, activates the selected task, and returns a workspace session for its sandbox.
+- Inbox polling and task replies require the current agent session ID; the backend rejects access to any task that is not active in that session.
+- Sandbox ownership is exclusive: one active agent session per sandbox. Switching tasks or pausing a task does not release the sandbox. A different agent must wait until the owner completes all tasks in that sandbox or explicitly calls `nexus_release_sandbox`.
+- Explicit release checkpoints an unfinished active task as paused and preserves the Daytona filesystem. The next agent can select a task bound to that sandbox and continue from the existing files. The deprecated `take_over` flag never bypasses the sandbox lock.
+- The generic `open_project` tool checks Savira Nexus ownership before opening an already-registered sandbox; occupied sandboxes should be entered through the owning session's task-selection flow.
+- The five-running-sandbox cap remains enforced by Daytona MCP's local manager; it is not yet a cross-instance, account-wide reservation service.
+
 
 - `nexus_register_task` binds an agent task to the sandbox in the active `workspace_session`.
 - `nexus_create_ticket` creates a task-scoped human-intervention request.

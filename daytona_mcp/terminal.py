@@ -153,6 +153,17 @@ class DaytonaTerminal:
         return {"processes": [self._view(item) for item in sorted(
             terminal.commands.values(), key=lambda item: item.started_at, reverse=True)]}
 
+    def has_active_commands(self, workspace_sessions: set[str]) -> bool:
+        """Return whether any tracked command is still running in these workspaces."""
+        for workspace_session in workspace_sessions:
+            terminal = self.sessions.get(workspace_session)
+            if terminal and any(
+                item.status in {"running", "stopping"}
+                for item in terminal.commands.values()
+            ):
+                return True
+        return False
+
     def read_output(self, workspace_session: str, process_id: str,
                     stdout_offset: int = 0, stderr_offset: int = 0,
                     max_bytes: int = 65536) -> dict[str, Any]:

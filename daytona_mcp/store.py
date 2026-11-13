@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -70,6 +71,7 @@ class ProjectStore:
             "sandbox_state": "TEXT",
             "current_branch": "TEXT",
             "metadata": "TEXT NOT NULL DEFAULT '{}'",
+            "last_activity_at": "REAL NOT NULL DEFAULT 0",
         }
         project_schema = """CREATE TABLE IF NOT EXISTS projects (
             project_id TEXT PRIMARY KEY, name TEXT NOT NULL, repo_url TEXT,
@@ -77,7 +79,8 @@ class ProjectStore:
             repository_initialized INTEGER NOT NULL DEFAULT 0,
             idle_timeout_minutes INTEGER NOT NULL DEFAULT 15, auto_shutdown INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            sandbox_state TEXT, current_branch TEXT, metadata TEXT NOT NULL DEFAULT '{}'
+            sandbox_state TEXT, current_branch TEXT, metadata TEXT NOT NULL DEFAULT '{}',
+            last_activity_at REAL NOT NULL DEFAULT 0
         )"""
         task_schema = """CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(project_id),
@@ -96,6 +99,11 @@ class ProjectStore:
                 for name, definition in columns.items():
                     if name not in existing:
                         db.execute(f"ALTER TABLE projects ADD COLUMN {name} {definition}")
+            self._execute(
+                db,
+                "UPDATE projects SET last_activity_at=? WHERE last_activity_at IS NULL OR last_activity_at <= 0",
+                (time.time(),),
+            )
 
     def import_sqlite(self, source_path: str | Path) -> dict[str, int]:
         """Idempotently import legacy SQLite projects and tasks; never overwrite PG records."""
@@ -114,15 +122,18 @@ class ProjectStore:
             source.close()
         pfields = ("project_id", "name", "repo_url", "default_branch", "sandbox_id", "workspace_path",
                    "repository_initialized", "idle_timeout_minutes", "auto_shutdown", "created_at",
-                   "updated_at", "sandbox_state", "current_branch", "metadata")
+                   "updated_at", "sandbox_state", "current_branch", "metadata", "last_activity_at")
         tfields = ("task_id", "project_id", "command", "status", "output", "exit_code", "created_at", "completed_at")
         counts = {"projects": 0, "tasks": 0}
         with self._connection() as db:
             for row in projects:
                 values = {key: row.get(key) for key in pfields if key in row}
                 for key, default in (("default_branch", "main"), ("repository_initialized", 0),
-                                     ("idle_timeout_minutes", 15), ("auto_shutdown", 1), ("metadata", "{}")):
+                                     ("idle_timeout_minutes", 15), ("auto_shutdown", 1), ("metadata", "{}"),
+                                     ("last_activity_at", time.time())):
                     values.setdefault(key, default)
+                if not values.get("last_activity_at"):
+                    values["last_activity_at"] = time.time()
                 fields = list(values)
                 sql = f"INSERT INTO projects ({','.join(fields)}) VALUES ({','.join(['?'] * len(fields))}) ON CONFLICT (project_id) DO NOTHING"
                 counts["projects"] += self._execute(db, sql, [values[k] for k in fields]).rowcount
@@ -133,10 +144,17 @@ class ProjectStore:
         return counts
 
     def create_project(self, project_id: str, name: str, repo_url: str | None = None,
-                       default_branch: str = "main") -> dict[str, Any]:
+                       default_branch: str = "main", idle_timeout_minutes: int = 15,
+                       auto_shutdown: bool = True) -> dict[str, Any]:
+        if isinstance(idle_timeout_minutes, bool) or idle_timeout_minutes < 0:
+            raise ValueError("idle_timeout_minutes must be a non-negative integer")
         with self._connection() as db:
-            self._execute(db, "INSERT INTO projects(project_id,name,repo_url,default_branch) VALUES(?,?,?,?)",
-                          (project_id, name, repo_url, default_branch))
+            self._execute(
+                db,
+                "INSERT INTO projects(project_id,name,repo_url,default_branch,idle_timeout_minutes,auto_shutdown,last_activity_at) VALUES(?,?,?,?,?,?,?)",
+                (project_id, name, repo_url, default_branch, idle_timeout_minutes,
+                 1 if auto_shutdown else 0, time.time()),
+            )
         return self.get_project(project_id)  # type: ignore[return-value]
 
     def get_project(self, project_id: str) -> dict[str, Any] | None:
@@ -150,17 +168,55 @@ class ProjectStore:
             rows = self._execute(db, f"SELECT * FROM projects ORDER BY {order}").fetchall()
         return [dict(row) for row in rows]
 
-    def set_sandbox(self, project_id: str, sandbox_id: str, workspace_path: str) -> None:
+    def touch_project(self, project_id: str, at: float | None = None) -> None:
+        timestamp = time.time() if at is None else float(at)
         with self._connection() as db:
-            cur = self._execute(db, "UPDATE projects SET sandbox_id=?,workspace_path=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
-                                (sandbox_id, workspace_path, project_id))
+            cur = self._execute(
+                db,
+                "UPDATE projects SET last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (timestamp, project_id),
+            )
             if cur.rowcount != 1:
                 raise KeyError(project_id)
 
-    def update_sandbox_state(self, project_id: str, state: str | None) -> None:
+    def set_idle_policy(self, project_id: str, idle_timeout_minutes: int,
+                        auto_shutdown: bool = True) -> None:
+        if isinstance(idle_timeout_minutes, bool) or idle_timeout_minutes < 0:
+            raise ValueError("idle_timeout_minutes must be a non-negative integer")
         with self._connection() as db:
-            self._execute(db, "UPDATE projects SET sandbox_state=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
-                          (state, project_id))
+            cur = self._execute(
+                db,
+                "UPDATE projects SET idle_timeout_minutes=?,auto_shutdown=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (idle_timeout_minutes, 1 if auto_shutdown else 0, project_id),
+            )
+            if cur.rowcount != 1:
+                raise KeyError(project_id)
+
+    def set_sandbox(self, project_id: str, sandbox_id: str, workspace_path: str) -> None:
+        with self._connection() as db:
+            cur = self._execute(
+                db,
+                "UPDATE projects SET sandbox_id=?,workspace_path=?,last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (sandbox_id, workspace_path, time.time(), project_id),
+            )
+            if cur.rowcount != 1:
+                raise KeyError(project_id)
+
+    def update_sandbox_state(self, project_id: str, state: str | None,
+                             touch_activity: bool = True) -> None:
+        with self._connection() as db:
+            if touch_activity:
+                self._execute(
+                    db,
+                    "UPDATE projects SET sandbox_state=?,last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                    (state, time.time(), project_id),
+                )
+            else:
+                self._execute(
+                    db,
+                    "UPDATE projects SET sandbox_state=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                    (state, project_id),
+                )
 
     def update_current_branch(self, project_id: str, branch: str | None) -> None:
         with self._connection() as db:
@@ -169,23 +225,32 @@ class ProjectStore:
 
     def set_workspace_path(self, project_id: str, workspace_path: str) -> None:
         with self._connection() as db:
-            cur = self._execute(db, "UPDATE projects SET workspace_path=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
-                                (workspace_path, project_id))
+            cur = self._execute(
+                db,
+                "UPDATE projects SET workspace_path=?,last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (workspace_path, time.time(), project_id),
+            )
             if cur.rowcount != 1:
                 raise KeyError(project_id)
 
     def clear_sandbox(self, project_id: str) -> None:
         with self._connection() as db:
-            cur = self._execute(db, "UPDATE projects SET sandbox_id=NULL,workspace_path=NULL,repository_initialized=0,"
-                                    "sandbox_state=NULL,current_branch=NULL,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
-                                (project_id,))
+            cur = self._execute(
+                db,
+                "UPDATE projects SET sandbox_id=NULL,workspace_path=NULL,repository_initialized=0,"
+                "sandbox_state=NULL,current_branch=NULL,last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (time.time(), project_id),
+            )
             if cur.rowcount != 1:
                 raise KeyError(project_id)
 
     def mark_repository_initialized(self, project_id: str) -> None:
         with self._connection() as db:
-            self._execute(db, "UPDATE projects SET repository_initialized=1,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
-                          (project_id,))
+            self._execute(
+                db,
+                "UPDATE projects SET repository_initialized=1,last_activity_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=?",
+                (time.time(), project_id),
+            )
 
     def create_task(self, task_id: str, project_id: str, command: str) -> None:
         with self._connection() as db:
