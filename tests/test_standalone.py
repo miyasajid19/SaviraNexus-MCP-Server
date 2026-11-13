@@ -67,6 +67,7 @@ class FakeSandbox:
         self.git = FakeGit(self)
         self.process = self
         self.calls = []
+        self.deleted = False
 
     async def get_work_dir(self):
         return "/home/daytona"
@@ -76,6 +77,10 @@ class FakeSandbox:
 
     async def stop(self):
         self.state = "stopped"
+
+    async def delete(self, timeout=120, wait=True):
+        self.deleted = True
+        self.state = "destroyed"
 
     async def exec(self, command, cwd=None, timeout=None):
         self.calls.append((command, cwd, timeout))
@@ -114,6 +119,11 @@ class FakeClient:
 
     async def get(self, _sandbox_id):
         return self.sandbox
+
+    def list(self, query):
+        async def items():
+            yield self.sandbox
+        return items()
 
 
 def test_daytona_target_normalizes_quotes_and_rejects_invalid_values():
@@ -387,6 +397,48 @@ async def test_sandbox_tool_views_and_delete_requires_exact_sandbox_id(tmp_path,
         await (await mcp.get_tool("delete_sandbox")).fn(token, "wrong-id")
     with pytest.raises(ValueError, match="exactly match"):
         await (await mcp.get_tool("cleanup_project")).fn(token, "delete", "wrong-id")
+
+
+@pytest.mark.asyncio
+async def test_sandbox_create_list_and_delete_lifecycle(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
+    store.create_project("lifecycle", "Lifecycle project")
+    client = FakeClient()
+    manager = DaytonaManager(store, client)
+    mcp, _store, runtime = create_server(postgres_url, manager=manager)
+
+    # Opening a registered project creates one real Daytona sandbox and stores its ID.
+    token, opened = await runtime.open("lifecycle")
+    assert client.created == 1
+    assert opened.sandbox.id == "sbx-1"
+    assert store.get_project("lifecycle")["sandbox_id"] == "sbx-1"
+
+    # Account-wide listing calls the Daytona list method and returns sandbox metadata.
+    listed = await (await mcp.get_tool("list_sandboxes")).fn(10, None)
+    assert [item["id"] for item in listed] == ["sbx-1"]
+
+    # Deletion requires the exact ID, deletes remotely, and clears the persistent mapping.
+    deleted = await (await mcp.get_tool("delete_sandbox")).fn(token, "sbx-1")
+    assert deleted["deleted"] is True
+    assert client.sandbox.deleted is True
+    project = store.get_project("lifecycle")
+    assert project["sandbox_id"] is None
+    assert project["workspace_path"] is None
+    assert token not in runtime.sessions
+
+
+@pytest.mark.asyncio
+async def test_sandbox_list_validates_limit_and_state_filter(tmp_path, postgres_url):
+    store = ProjectStore(postgres_url)
+    manager = DaytonaManager(store, FakeClient())
+    mcp, _store, _runtime = create_server(postgres_url, manager=manager)
+    list_tool = (await mcp.get_tool("list_sandboxes")).fn
+
+    with pytest.raises(ValueError, match="limit must be between 1 and 100"):
+        await list_tool(0, None)
+    with pytest.raises(ValueError, match="not a recognized Daytona sandbox state"):
+        await list_tool(10, "not-a-state")
+
 
 
 def test_clear_sandbox_resets_project_association_and_clone_state(tmp_path, postgres_url):

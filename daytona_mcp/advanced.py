@@ -171,10 +171,14 @@ Important behavior:
         if not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
         from daytona import ListSandboxesQuery, SandboxState
-        try:
-            states = [SandboxState(state_filter.casefold())] if state_filter else None
-        except ValueError:
-            raise ValueError("state_filter is not a recognized Daytona sandbox state") from None
+        if state_filter:
+            normalized_state = state_filter.casefold()
+            valid_states = {state.value for state in SandboxState}
+            if normalized_state not in valid_states:
+                raise ValueError("state_filter is not a recognized Daytona sandbox state")
+            states = [SandboxState(normalized_state)]
+        else:
+            states = None
         query = ListSandboxesQuery(limit=limit, states=states)
         result = []
         async for sandbox in (await client()).list(query):
