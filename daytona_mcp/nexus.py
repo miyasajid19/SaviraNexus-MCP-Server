@@ -283,10 +283,17 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, list[str]]:
         """Check whether required project config files already exist in this sandbox.
 
-        This checks file metadata only and never reads or returns file contents.
-        Call before requesting .env or config uploads. Create a file ticket only
-        for paths reported as missing; after upload, check again before retrying.
-        """
+When to use: Check whether required project config files already exist in this sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- required_paths (list[str]; required): List of required project-relative file paths to check for existence.
+
+Returns: dict[str, list[str]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await check_required_config_files(
             session.sandbox, session.path, required_paths
@@ -301,9 +308,19 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, Any]:
         """Register the current agent task in Savira Nexus and bind it to this exact Daytona sandbox.
 
-        Call once when starting a distinct unit of work. Save the returned task_id and
-        use it for every ticket and status update belonging to this task.
-        """
+When to use: Register the current agent task in Savira Nexus and bind it to this exact Daytona sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- title (str; required): Short descriptive title for the task, ticket, pull request, or resource.
+- description (str | None; optional; default=None): Additional human-readable context explaining the requested task/resource.
+- agent_id (str | None; optional; default=None): Optional identifier of the agent registering or owning the task.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.register_task(
             title=title,
@@ -330,9 +347,23 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, Any]:
         """Create a human-intervention ticket in Savira Nexus for this task and sandbox.
 
-        The backend verifies that task_id belongs to the sandbox in workspace_session.
-        The operator is notified by Savira Nexus when notification delivery is configured.
-        """
+When to use: Create a human-intervention ticket in Savira Nexus for this task and sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- title (str; required): Short descriptive title for the task, ticket, pull request, or resource.
+- description (str; required): Additional human-readable context explaining the requested task/resource.
+- category (Literal['configuration_file', 'secret_required', 'file_upload', 'human_decision', 'voice_requested', 'technical_assistance', 'general']; optional; default='general'): Ticket category describing the kind of human intervention required.
+- priority (Literal['low', 'normal', 'high', 'urgent']; optional; default='normal'): Urgency level for the intervention/task. Use the declared enum values.
+- requested_response_type (Literal['text', 'file', 'voice', 'approval']; optional; default='text'): Expected operator response format, such as text, file, voice, or approval.
+- destination_path (str | None; optional; default=None): Optional destination path where an operator-provided file should be placed.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.create_ticket(
             task_id=task_id,
@@ -351,9 +382,18 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, Any]:
         """Check a human-intervention ticket and retrieve any text response from the operator.
 
-        Poll this tool after creating a ticket. Uploaded files are never returned here;
-        the response contains ticket metadata and safe text response fields only.
-        """
+When to use: Check a human-intervention ticket and retrieve any text response from the operator.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- ticket_id (str; required): Input value for ticket id. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.get_ticket(
             ticket_id=ticket_id,
@@ -365,7 +405,19 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     async def nexus_list_task_tickets(
         workspace_session: str, task_id: str
     ) -> list[dict[str, Any]]:
-        """List intervention tickets belonging to this task and current Daytona sandbox."""
+        """List intervention tickets belonging to this task and current Daytona sandbox.
+
+When to use: List intervention tickets belonging to this task and current Daytona sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.list_tickets(
             task_id=task_id,
@@ -383,8 +435,18 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, Any]:
         """Report the current state of this task to Savira Nexus.
 
-        The backend checks both task_id and the current Daytona sandbox before updating.
-        """
+When to use: Report the current state of this task to Savira Nexus.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- status (Literal['created', 'running', 'waiting_for_human', 'waiting_for_approval', 'pause_requested', 'paused', 'resume_requested', 'completed', 'failed', 'cancelled']; required): New task lifecycle state. Use only one of the allowed state values from the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.report_task_status(
             task_id=task_id,
@@ -400,10 +462,18 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> dict[str, Any]:
         """Request a human voice session for this task.
 
-        Savira Nexus notifies the operator and asks the agent to checkpoint and pause.
-        The agent must report paused before the operator can connect. A dropped call
-        never grants permission to resume.
-        """
+When to use: Request a human voice session for this task.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- reason (str; optional; default='I need human assistance.'): Human-readable reason for requesting assistance or a voice session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.request_voice_session(
             task_id=task_id,
@@ -415,12 +485,17 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     async def nexus_get_task_control(workspace_session: str, task_id: str) -> dict[str, Any]:
         """Poll this task's control state frequently, especially while running or during a voice session.
 
-        If control is checkpoint_and_pause, persist a checkpoint, stop launching commands,
-        wait for in-flight commands to finish or cancel them safely, and report status=paused
-        only after the process is genuinely quiescent. If control is remain_paused, do not
-        resume. Resume only when control is resume_after_explicit_approval; report status=running
-        after restoring the checkpoint. A lost call is never permission to resume.
-        """
+When to use: Poll this task's control state frequently, especially while running or during a voice session.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.get_task_control(
             task_id=task_id,
@@ -434,7 +509,21 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
         call_id: str,
         after_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch operator messages in an active voice session. Use after_id to poll incrementally."""
+        """Fetch operator messages in an active voice session. Use after_id to poll incrementally.
+
+When to use: Fetch operator messages in an active voice session. Use after_id to poll incrementally.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- call_id (str; required): Identifier for the active voice/call session.
+- after_id (str | None; optional; default=None): Message ID cursor; use it to retrieve only messages newer than the last message already processed.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.list_call_messages(
             call_id=call_id,
@@ -450,7 +539,21 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
         call_id: str,
         content: str,
     ) -> dict[str, Any]:
-        """Send a text response to the operator's active voice session for browser speech output."""
+        """Send a text response to the operator's active voice session for browser speech output.
+
+When to use: Send a text response to the operator's active voice session for browser speech output.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- call_id (str; required): Identifier for the active voice/call session.
+- content (str; required): Text or payload to write/send. For file writes this is the complete content unless mode says append.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.send_call_message(
             call_id=call_id,
@@ -464,10 +567,16 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     async def nexus_claim_next_task(workspace_session: str) -> dict[str, Any] | None:
         """Claim the oldest queued Savira Nexus task assigned to this Daytona sandbox.
 
-        Call this from an agent worker polling loop. A returned task is marked running;
-        execute its description in the returned sandbox workspace and report completed
-        or failed with nexus_report_task_status.
-        """
+When to use: Claim the oldest queued Savira Nexus task assigned to this Daytona sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any] | None. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api._request(
             "POST",
@@ -482,10 +591,18 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     ) -> list[dict[str, Any]]:
         """Consume messages sent by the operator to this running task.
 
-        Call at safe checkpoints during long-running work. Messages are atomically
-        consumed from this task's sandbox-scoped durable Redis queue. Returned
-        messages are removed from the pending queue and should be processed promptly.
-        """
+When to use: Consume messages sent by the operator to this running task.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- limit (int; optional; default=20): Maximum number of messages/records to return.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.poll_task_inbox(
             task_id=task_id,
@@ -497,7 +614,20 @@ def register_nexus_tools(mcp: Any, runtime: Any, api: SaviraNexusAPI) -> None:
     async def nexus_reply_to_task_message(
         workspace_session: str, task_id: str, content: str
     ) -> dict[str, Any]:
-        """Reply to the operator in this task's dashboard conversation."""
+        """Reply to the operator in this task's dashboard conversation.
+
+When to use: Reply to the operator in this task's dashboard conversation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- task_id (str; required): Savira Nexus task identifier associated with this running agent task.
+- content (str; required): Text or payload to write/send. For file writes this is the complete content unless mode says append.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
         session = runtime.get(workspace_session)
         return await api.reply_to_task_message(
             task_id=task_id,

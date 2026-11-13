@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "daytona>=0.231,<0.232",
     "PyJWT[crypto]>=2.10,<3",
+    "psycopg[binary]>=3.2,<4",
 ]
 
 [project.optional-dependencies]

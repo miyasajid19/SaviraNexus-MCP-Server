@@ -104,12 +104,32 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_sandbox_info(workspace_session: str) -> dict[str, Any]:
-        """Return Daytona sandbox identity, state, resources, target, and labels."""
+        """Return Daytona sandbox identity, state, resources, target, and labels.
+
+When to use: Return Daytona sandbox identity, state, resources, target, and labels.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return sandbox_view(opened(workspace_session).sandbox)
 
     @mcp.tool
     async def get_sandbox_state(workspace_session: str) -> dict[str, Any]:
-        """Return current and desired Daytona sandbox state."""
+        """Return current and desired Daytona sandbox state.
+
+When to use: Return current and desired Daytona sandbox state.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         return {"sandbox_id": s.id, "state": str(getattr(s, "state", "unknown")),
                 "desired_state": str(getattr(s, "desired_state", "unknown")),
@@ -117,13 +137,34 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_sandbox_resources(workspace_session: str) -> dict[str, Any]:
-        """Return the resources Daytona reports for this sandbox."""
+        """Return the resources Daytona reports for this sandbox.
+
+When to use: Return the resources Daytona reports for this sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         return {k: _dump(getattr(s, k, None)) for k in ("cpu", "memory", "disk", "gpu", "gpu_type")}
 
     @mcp.tool
     async def list_sandboxes(limit: int = 50, state_filter: str | None = None) -> list[dict[str, Any]]:
-        """List Daytona sandboxes visible to the configured Daytona account."""
+        """List Daytona sandboxes visible to the configured Daytona account.
+
+When to use: List Daytona sandboxes visible to the configured Daytona account.
+
+Arguments:
+- limit (int; optional; default=50): Maximum number of messages/records to return.
+- state_filter (str | None; optional; default=None): Input value for state filter. Follow the declared type and constraints in the input schema.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
         from daytona import ListSandboxesQuery, SandboxState
@@ -141,14 +182,34 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def pause_sandbox(workspace_session: str) -> dict[str, Any]:
-        """Pause the current sandbox; supported by Daytona for eligible sandbox classes."""
+        """Pause the current sandbox; supported by Daytona for eligible sandbox classes.
+
+When to use: Pause the current sandbox; supported by Daytona for eligible sandbox classes.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         await s.pause(timeout=60)
         return {"sandbox_id": s.id, "state": str(getattr(s, "state", "paused")), "operation": "pause_requested"}
 
     @mcp.tool
     async def resume_sandbox(workspace_session: str) -> dict[str, Any]:
-        """Resume a paused or stopped sandbox and wait for Daytona to report it started."""
+        """Resume a paused or stopped sandbox and wait for Daytona to report it started.
+
+When to use: Resume a paused or stopped sandbox and wait for Daytona to report it started.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         await s.start(timeout=60)
         await s.wait_for_sandbox_start(timeout=60)
@@ -157,7 +218,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def fork_sandbox(workspace_session: str, name: str | None = None) -> dict[str, Any]:
-        """Fork the current sandbox into a separate Daytona sandbox."""
+        """Fork the current sandbox into a separate Daytona sandbox.
+
+When to use: Fork the current sandbox into a separate Daytona sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- name (str | None; optional; default=None): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if name and not _SAFE_NAME.fullmatch(name):
             raise ValueError("name must be 1-80 safe letters, numbers, dot, underscore, or dash")
         forked = await opened(workspace_session).sandbox.fork(name=name, timeout=120)
@@ -190,7 +262,22 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     async def resize_sandbox(workspace_session: str, cpu: int | None = None,
                              memory_gib: int | None = None, disk_gib: int | None = None,
                              gpu: int | None = None, gpu_type: str | None = None) -> dict[str, Any]:
-        """Resize sandbox CPU/RAM/disk/GPU using Daytona Resources; account quotas apply."""
+        """Resize sandbox CPU/RAM/disk/GPU using Daytona Resources; account quotas apply.
+
+When to use: Resize sandbox CPU/RAM/disk/GPU using Daytona Resources; account quotas apply.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- cpu (int | None; optional; default=None): Requested virtual CPU count. Actual availability and quota enforcement are determined by Daytona.
+- memory_gib (int | None; optional; default=None): Requested memory size in GiB. Actual availability and quota enforcement are determined by Daytona.
+- disk_gib (int | None; optional; default=None): Requested disk size in GiB. Actual availability and quota enforcement are determined by Daytona.
+- gpu (int | None; optional; default=None): Requested GPU count. Actual availability and quota enforcement are determined by Daytona.
+- gpu_type (str | None; optional; default=None): Optional Daytona GPU type/model selector supported by the account.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await resize_sandbox_impl(workspace_session, cpu, memory_gib, disk_gib, gpu, gpu_type)
 
     async def delete_sandbox_impl(workspace_session: str, confirm_sandbox_id: str) -> dict[str, Any]:
@@ -221,12 +308,36 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def delete_sandbox(workspace_session: str, confirm_sandbox_id: str) -> dict[str, Any]:
-        """Permanently delete the project sandbox; confirm_sandbox_id must exactly match its ID."""
+        """Permanently delete the project sandbox; confirm_sandbox_id must exactly match its ID.
+
+When to use: Permanently delete the project sandbox; confirm_sandbox_id must exactly match its ID.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- confirm_sandbox_id (str; required): Safety confirmation: must exactly equal the target sandbox ID returned by the server. Do not guess or omit it.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- Safety: deletion is destructive and may permanently remove sandbox data. Stop is reversible; delete only when explicitly requested and after matching the exact sandbox ID."""
         return await delete_sandbox_impl(workspace_session, confirm_sandbox_id)
 
     @mcp.tool
     async def create_snapshot(workspace_session: str, name: str) -> dict[str, Any]:
-        """Create a named snapshot of the current sandbox using Daytona's snapshot API."""
+        """Create a named snapshot of the current sandbox using Daytona's snapshot API.
+
+When to use: Create a named snapshot of the current sandbox using Daytona's snapshot API.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not _SAFE_NAME.fullmatch(name):
             raise ValueError("name must be 1-80 safe letters, numbers, dot, underscore, or dash")
         s = opened(workspace_session).sandbox
@@ -237,7 +348,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def list_snapshots(page: int = 1, limit: int = 50,
                              source_sandbox_id: str | None = None) -> dict[str, Any]:
-        """List Daytona snapshots, optionally filtered by source sandbox ID."""
+        """List Daytona snapshots, optionally filtered by source sandbox ID.
+
+When to use: List Daytona snapshots, optionally filtered by source sandbox ID.
+
+Arguments:
+- page (int; optional; default=1): 1-based page number for paginated results.
+- limit (int; optional; default=50): Maximum number of messages/records to return.
+- source_sandbox_id (str | None; optional; default=None): Optional sandbox ID used to filter snapshots by their source.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if page < 1 or not 1 <= limit <= 100:
             raise ValueError("page must be positive and limit between 1 and 100")
         result = await (await client()).snapshot.list(page=page, limit=limit,
@@ -246,19 +369,53 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_snapshot(name: str) -> dict[str, Any]:
-        """Retrieve snapshot metadata by Daytona snapshot name."""
+        """Retrieve snapshot metadata by Daytona snapshot name.
+
+When to use: Retrieve snapshot metadata by Daytona snapshot name.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return _dump(await (await client()).snapshot.get(name))
 
     @mcp.tool
     async def get_snapshot_status(name: str) -> dict[str, Any]:
-        """Return current snapshot metadata/state as reported by Daytona."""
+        """Return current snapshot metadata/state as reported by Daytona.
+
+When to use: Return current snapshot metadata/state as reported by Daytona.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         item = await (await client()).snapshot.get(name)
         return _dump(item)
 
     @mcp.tool
     async def restore_snapshot(workspace_session: str, name: str, confirm_snapshot_name: str,
                                new_sandbox_name: str | None = None) -> dict[str, Any]:
-        """Create a new sandbox from a snapshot (SDK has no in-place restore); confirm exact name."""
+        """Create a new sandbox from a snapshot (SDK has no in-place restore); confirm exact name.
+
+When to use: Create a new sandbox from a snapshot (SDK has no in-place restore); confirm exact name.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- confirm_snapshot_name (str; required): Safety confirmation: must exactly equal the snapshot name being deleted/restored.
+- new_sandbox_name (str | None; optional; default=None): Optional name for the newly restored sandbox. Snapshot restoration creates a new sandbox rather than overwriting the current one.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Safety: snapshot restoration creates a separate sandbox; deletion is irreversible. Supply the exact confirmation value required by the schema."""
         if name != confirm_snapshot_name:
             raise ValueError("Restore refused: confirmation must exactly match the snapshot name")
         if new_sandbox_name and not _SAFE_NAME.fullmatch(new_sandbox_name):
@@ -278,7 +435,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def delete_snapshot(name: str, confirm_snapshot_name: str) -> dict[str, Any]:
-        """Delete a Daytona snapshot after exact-name confirmation."""
+        """Delete a Daytona snapshot after exact-name confirmation.
+
+When to use: Delete a Daytona snapshot after exact-name confirmation.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- confirm_snapshot_name (str; required): Safety confirmation: must exactly equal the snapshot name being deleted/restored.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- Safety: snapshot restoration creates a separate sandbox; deletion is irreversible. Supply the exact confirmation value required by the schema."""
         if name != confirm_snapshot_name:
             raise ValueError("Deletion refused: confirmation must exactly match snapshot name")
         svc = (await client()).snapshot
@@ -297,7 +466,21 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def create_pty(workspace_session: str, cwd: str = ".", rows: int = 30,
                          cols: int = 100, command: str | None = None) -> dict[str, Any]:
-        """Create an interactive PTY in a project workspace; optional command replaces the shell."""
+        """Create an interactive PTY in a project workspace; optional command replaces the shell.
+
+When to use: Create an interactive PTY in a project workspace; optional command replaces the shell.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+- rows (int; optional; default=30): Terminal/PTY display height in character rows.
+- cols (int; optional; default=100): Terminal/PTY display width in character columns.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not 1 <= rows <= 300 or not 1 <= cols <= 500:
             raise ValueError("rows must be 1-300 and cols 1-500")
         if command is not None and len(command) > 4096:
@@ -385,7 +568,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def send_pty_input(workspace_session: str, pty_id: str, data: str) -> dict[str, Any]:
-        """Send keyboard input to an active PTY owned by this workspace session."""
+        """Send keyboard input to an active PTY owned by this workspace session.
+
+When to use: Send keyboard input to an active PTY owned by this workspace session.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pty_id (str; required): Identifier returned by create_pty for an interactive terminal session.
+- data (str; required): Raw keyboard/input data to send to the active PTY.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
@@ -397,7 +592,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def get_pty_output(workspace_session: str, pty_id: str,
                              max_chars: int = 65536) -> dict[str, Any]:
-        """Read buffered PTY output. Output buffer is bounded to 500,000 characters."""
+        """Read buffered PTY output. Output buffer is bounded to 500,000 characters.
+
+When to use: Read buffered PTY output. Output buffer is bounded to 500,000 characters.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pty_id (str; required): Identifier returned by create_pty for an interactive terminal session.
+- max_chars (int; optional; default=65536): Input value for max chars. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not 1 <= max_chars <= 100_000:
             raise ValueError("max_chars must be between 1 and 100000")
         record = state.ptys.get(pty_id)
@@ -410,7 +617,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def resize_pty(workspace_session: str, pty_id: str, rows: int, cols: int) -> dict[str, Any]:
-        """Change interactive PTY dimensions."""
+        """Change interactive PTY dimensions.
+
+When to use: Change interactive PTY dimensions.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pty_id (str; required): Identifier returned by create_pty for an interactive terminal session.
+- rows (int; required): Terminal/PTY display height in character rows.
+- cols (int; required): Terminal/PTY display width in character columns.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
@@ -422,7 +642,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def close_pty(workspace_session: str, pty_id: str) -> dict[str, Any]:
-        """Kill and disconnect an interactive PTY created by this server."""
+        """Kill and disconnect an interactive PTY created by this server.
+
+When to use: Kill and disconnect an interactive PTY created by this server.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pty_id (str; required): Identifier returned by create_pty for an interactive terminal session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
@@ -442,7 +674,17 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def list_active_pty_sessions(workspace_session: str) -> list[dict[str, Any]]:
-        """List active PTYs created through this MCP server for a workspace session."""
+        """List active PTYs created through this MCP server for a workspace session.
+
+When to use: List active PTYs created through this MCP server for a workspace session.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         local = [{"pty_id": p.session_id, "status": p.status, "started_at": p.started_at,
                   "buffered_chars": p.output_chars, "source": "mcp"} for p in state.ptys.values()
                  if p.workspace_session == workspace_session and p.status not in _PTY_TERMINAL_STATES]
@@ -471,12 +713,33 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def list_ports(workspace_session: str) -> dict[str, Any]:
-        """Discover listening TCP ports using ss inside the sandbox; unavailable tools return an error."""
+        """Discover listening TCP ports using ss inside the sandbox; unavailable tools return an error.
+
+When to use: Discover listening TCP ports using ss inside the sandbox; unavailable tools return an error.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await discover_ports(workspace_session)
 
     @mcp.tool
     async def expose_port(workspace_session: str, port: int) -> dict[str, Any]:
-        """Request the actual Daytona preview link for a listening application port."""
+        """Request the actual Daytona preview link for a listening application port.
+
+When to use: Request the actual Daytona preview link for a listening application port.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not 1 <= port <= 65535:
             raise ValueError("port must be between 1 and 65535")
         link = await signed_preview(workspace_session, port)
@@ -485,7 +748,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_preview_url(workspace_session: str, port: int) -> dict[str, Any]:
-        """Retrieve a fresh Daytona preview URL for the specified port."""
+        """Retrieve a fresh Daytona preview URL for the specified port.
+
+When to use: Retrieve a fresh Daytona preview URL for the specified port.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not 1 <= port <= 65535:
             raise ValueError("port must be between 1 and 65535")
         link = await signed_preview(workspace_session, port)
@@ -501,12 +775,35 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_port_status(workspace_session: str, port: int) -> dict[str, Any]:
-        """Check whether the port is currently listening inside the sandbox."""
+        """Check whether the port is currently listening inside the sandbox.
+
+When to use: Check whether the port is currently listening inside the sandbox.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await get_port_status_impl(workspace_session, port)
 
     @mcp.tool
     async def close_port(workspace_session: str, port: int) -> dict[str, Any]:
-        """Expire the signed Daytona preview URL previously issued for a port."""
+        """Expire the signed Daytona preview URL previously issued for a port.
+
+When to use: Expire the signed Daytona preview URL previously issued for a port.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         old = state.previews.get((workspace_session, port))
         if old is None:
             return {"port": port, "closed": False, "message": "No signed preview URL is tracked by this server."}
@@ -531,7 +828,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_application_preview(workspace_session: str, port: int) -> dict[str, Any]:
-        """Return listening status and the actual preview URL for an application port."""
+        """Return listening status and the actual preview URL for an application port.
+
+When to use: Return listening status and the actual preview URL for an application port.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         status = await get_port_status_impl(workspace_session, port)
         if not status["listening"]:
             return {**status, "preview_url": None}
@@ -543,13 +851,38 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     async def stream_logs(workspace_session: str, process_id: str,
                           stdout_offset: int = 0, stderr_offset: int = 0,
                           max_bytes: int = 65536) -> dict[str, Any]:
-        """Retrieve the next bounded chunk of stdout/stderr from a tracked command."""
+        """Retrieve the next bounded chunk of stdout/stderr from a tracked command.
+
+When to use: Retrieve the next bounded chunk of stdout/stderr from a tracked command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- stdout_offset (int; optional; default=0): Byte offset into stdout from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- stderr_offset (int; optional; default=0): Byte offset into stderr from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- max_bytes (int; optional; default=65536): Maximum number of bytes to return in this response. Increase only when more output is genuinely needed.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         opened(workspace_session)
         return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
 
     @mcp.tool
     async def get_sandbox_logs(workspace_session: str, tail_chars: int = 65536) -> dict[str, Any]:
-        """Return logs for commands tracked by this MCP session; Daytona has no aggregate sandbox log API here."""
+        """Return logs for commands tracked by this MCP session; Daytona has no aggregate sandbox log API here.
+
+When to use: Return logs for commands tracked by this MCP session; Daytona has no aggregate sandbox log API here.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         opened(workspace_session)
         if not 1 <= tail_chars <= 200000:
             raise ValueError("tail_chars must be between 1 and 200000")
@@ -561,44 +894,119 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def get_application_logs(workspace_session: str, process_id: str,
                                    tail_chars: int = 65536) -> dict[str, Any]:
-        """Return tracked process logs; app logs require an app process created through this server."""
+        """Return tracked process logs; app logs require an app process created through this server.
+
+When to use: Return tracked process logs; app logs require an app process created through this server.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         opened(workspace_session)
         return terminal.result(workspace_session, process_id, tail_chars)
 
     @mcp.tool
     async def get_resource_usage(workspace_session: str) -> dict[str, Any]:
-        """Return the latest CPU, memory, and disk metrics supplied by Daytona."""
+        """Return the latest CPU, memory, and disk metrics supplied by Daytona.
+
+When to use: Return the latest CPU, memory, and disk metrics supplied by Daytona.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         metrics = await opened(workspace_session).sandbox.get_metrics_latest()
         return _dump(metrics)
 
     @mcp.tool
     async def get_cpu_usage(workspace_session: str) -> dict[str, Any]:
-        """Return Daytona-reported CPU count and use percentage."""
+        """Return Daytona-reported CPU count and use percentage.
+
+When to use: Return Daytona-reported CPU count and use percentage.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("cpu_count", "cpu_used_pct", "timestamp")}
 
     @mcp.tool
     async def get_memory_usage(workspace_session: str) -> dict[str, Any]:
-        """Return Daytona-reported memory totals, use, and cache values."""
+        """Return Daytona-reported memory totals, use, and cache values.
+
+When to use: Return Daytona-reported memory totals, use, and cache values.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("mem_total", "mem_used", "mem_cache", "timestamp")}
 
     @mcp.tool
     async def get_disk_usage(workspace_session: str) -> dict[str, Any]:
-        """Return Daytona-reported disk totals and use."""
+        """Return Daytona-reported disk totals and use.
+
+When to use: Return Daytona-reported disk totals and use.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("disk_total", "disk_used", "timestamp")}
 
     @mcp.tool
     async def get_network_usage(workspace_session: str) -> dict[str, Any]:
-        """Explain that this installed Daytona SDK exposes no network-usage metrics."""
+        """Explain that this installed Daytona SDK exposes no network-usage metrics.
+
+When to use: Explain that this installed Daytona SDK exposes no network-usage metrics.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session)
         return {"available": False, "reason": "daytona 0.231.1 SandboxMetrics has no network counters."}
 
     @mcp.tool
     async def lsp_initialize(workspace_session: str, language_id: str = "python",
                              path: str = ".") -> dict[str, Any]:
-        """Start Daytona's LSP server for a supported language and project path."""
+        """Start Daytona's LSP server for a supported language and project path.
+
+When to use: Start Daytona's LSP server for a supported language and project path.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- language_id (str; optional; default='python'): Language identifier understood by the language server, e.g. 'python'.
+- path (str; optional; default='.'): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session)
         safe_path = SandboxWorkspace(s.sandbox, s.path).validate_path(path)
         previous = state.lsps.pop(workspace_session, None)
@@ -615,7 +1023,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def lsp_completion(workspace_session: str, path: str, line: int, character: int) -> Any:
-        """Return LSP completion suggestions at a zero-based line and character position."""
+        """Return LSP completion suggestions at a zero-based line and character position.
+
+When to use: Return LSP completion suggestions at a zero-based line and character position.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- line (int; required): Zero-based document line position used by the language-server protocol.
+- character (int; required): Zero-based character position within the document line.
+
+Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
@@ -629,7 +1050,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def lsp_document_symbols(workspace_session: str, path: str) -> Any:
-        """Return LSP symbols declared in a workspace document."""
+        """Return LSP symbols declared in a workspace document.
+
+When to use: Return LSP symbols declared in a workspace document.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
@@ -640,7 +1072,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def lsp_workspace_symbols(workspace_session: str, query: str) -> Any:
-        """Search symbols in the LSP workspace."""
+        """Search symbols in the LSP workspace.
+
+When to use: Search symbols in the LSP workspace.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- query (str; required): Search text or query used to filter matching resources/symbols.
+
+Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
@@ -650,7 +1093,17 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def lsp_shutdown(workspace_session: str) -> dict[str, Any]:
-        """Stop and release the workspace LSP server."""
+        """Stop and release the workspace LSP server.
+
+When to use: Stop and release the workspace LSP server.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         lsp = state.lsps.pop(workspace_session, None)
         if lsp:
             await lsp.stop()
@@ -662,27 +1115,100 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def lsp_hover(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
-        """Report unsupported hover: SDK exposes no hover method."""
+        """Report unsupported hover: SDK exposes no hover method.
+
+When to use: Report unsupported hover: SDK exposes no hover method.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- line (int; required): Zero-based document line position used by the language-server protocol.
+- character (int; required): Zero-based character position within the document line.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session); return lsp_unsupported("hover")
 
     @mcp.tool
     async def lsp_definition(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
-        """Report unsupported definition lookup: SDK exposes no definition method."""
+        """Report unsupported definition lookup: SDK exposes no definition method.
+
+When to use: Report unsupported definition lookup: SDK exposes no definition method.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- line (int; required): Zero-based document line position used by the language-server protocol.
+- character (int; required): Zero-based character position within the document line.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session); return lsp_unsupported("definition")
 
     @mcp.tool
     async def lsp_references(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
-        """Report unsupported reference lookup: SDK exposes no references method."""
+        """Report unsupported reference lookup: SDK exposes no references method.
+
+When to use: Report unsupported reference lookup: SDK exposes no references method.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- line (int; required): Zero-based document line position used by the language-server protocol.
+- character (int; required): Zero-based character position within the document line.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session); return lsp_unsupported("references")
 
     @mcp.tool
     async def lsp_diagnostics(workspace_session: str, path: str) -> dict[str, Any]:
-        """Report unsupported diagnostics: SDK exposes no diagnostics method."""
+        """Report unsupported diagnostics: SDK exposes no diagnostics method.
+
+When to use: Report unsupported diagnostics: SDK exposes no diagnostics method.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session); return lsp_unsupported("diagnostics")
 
     @mcp.tool
     async def lsp_code_actions(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
-        """Report unsupported code actions: SDK exposes no code-actions method."""
+        """Report unsupported code actions: SDK exposes no code-actions method.
+
+When to use: Report unsupported code actions: SDK exposes no code-actions method.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- line (int; required): Zero-based document line position used by the language-server protocol.
+- character (int; required): Zero-based character position within the document line.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         opened(workspace_session); return lsp_unsupported("code_actions")
 
     async def run_validation(workspace_session: str, kind: str, command: str | None = None,
@@ -735,25 +1261,77 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def run_tests(workspace_session: str, command: str | None = None,
                         cwd: str = ".") -> dict[str, Any]:
-        """Detect common test runners or execute a caller-specified test command asynchronously."""
+        """Detect common test runners or execute a caller-specified test command asynchronously.
+
+When to use: Detect common test runners or execute a caller-specified test command asynchronously.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "tests", command, cwd)
 
     @mcp.tool
     async def run_linter(workspace_session: str, command: str | None = None,
                          cwd: str = ".") -> dict[str, Any]:
-        """Run a detected or explicitly specified linter without modifying source files."""
+        """Run a detected or explicitly specified linter without modifying source files.
+
+When to use: Run a detected or explicitly specified linter without modifying source files.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "lint", command, cwd)
 
     @mcp.tool
     async def run_type_checker(workspace_session: str, command: str | None = None,
                                cwd: str = ".") -> dict[str, Any]:
-        """Run a detected or specified type-check command asynchronously."""
+        """Run a detected or specified type-check command asynchronously.
+
+When to use: Run a detected or specified type-check command asynchronously.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "typecheck", command, cwd)
 
     @mcp.tool
     async def run_build(workspace_session: str, command: str | None = None,
                         cwd: str = ".") -> dict[str, Any]:
-        """Run a detected or specified build command asynchronously."""
+        """Run a detected or specified build command asynchronously.
+
+When to use: Run a detected or specified build command asynchronously.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "build", command, cwd)
 
     async def get_test_results_impl(workspace_session: str, process_id: str,
@@ -768,19 +1346,55 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def get_test_results(workspace_session: str, process_id: str,
                                tail_chars: int = 65536) -> dict[str, Any]:
-        """Return final or current output for a tracked validation run."""
+        """Return final or current output for a tracked validation run.
+
+When to use: Return final or current output for a tracked validation run.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await get_test_results_impl(workspace_session, process_id, tail_chars)
 
     @mcp.tool
     async def get_build_results(workspace_session: str, process_id: str,
                                 tail_chars: int = 65536) -> dict[str, Any]:
-        """Return final or current output for a tracked build run."""
+        """Return final or current output for a tracked build run.
+
+When to use: Return final or current output for a tracked build run.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await get_test_results_impl(workspace_session, process_id, tail_chars)
 
     @mcp.tool
     async def analyze_test_failures(workspace_session: str, process_id: str,
                                     tail_chars: int = 65536) -> dict[str, Any]:
-        """Extract common failure lines from captured test output; it does not guess beyond output."""
+        """Extract common failure lines from captured test output; it does not guess beyond output.
+
+When to use: Extract common failure lines from captured test output; it does not guess beyond output.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         result = await get_test_results_impl(workspace_session, process_id, tail_chars)
         text = (result.get("stdout", "") + "\n" + result.get("stderr", ""))
         matches = [line for line in text.splitlines()
@@ -791,23 +1405,65 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def create_volume(name: str) -> dict[str, Any]:
-        """Create a Daytona persistent volume."""
+        """Create a Daytona persistent volume.
+
+When to use: Create a Daytona persistent volume.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if not _SAFE_NAME.fullmatch(name): raise ValueError("invalid volume name")
         return _dump(await (await client()).volume.create(name))
 
     @mcp.tool
     async def list_volumes() -> list[dict[str, Any]]:
-        """List Daytona volumes visible to the configured account."""
+        """List Daytona volumes visible to the configured account.
+
+When to use: List Daytona volumes visible to the configured account.
+
+Arguments: This tool takes no caller-supplied arguments.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return _dump(await (await client()).volume.list())
 
     @mcp.tool
     async def get_volume(name: str) -> dict[str, Any]:
-        """Retrieve volume metadata by name."""
+        """Retrieve volume metadata by name.
+
+When to use: Retrieve volume metadata by name.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return _dump(await (await client()).volume.get(name))
 
     @mcp.tool
     async def mount_volume(workspace_session: str, volume_id: str, mount_path: str) -> dict[str, Any]:
-        """Explain that live volume mounting is unavailable; Daytona mounts volumes at sandbox creation."""
+        """Explain that live volume mounting is unavailable; Daytona mounts volumes at sandbox creation.
+
+When to use: Explain that live volume mounting is unavailable; Daytona mounts volumes at sandbox creation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- volume_id (str; required): Input value for volume id. Follow the declared type and constraints in the input schema.
+- mount_path (str; required): Input value for mount path. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: live mounting/unmounting is not available in the installed SDK; read the returned explanation instead of retrying with different arguments."""
         opened(workspace_session)
         if not volume_id or not mount_path.startswith("/"):
             raise ValueError("volume_id is required and mount_path must be absolute")
@@ -816,14 +1472,38 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def unmount_volume(workspace_session: str, volume_id: str, mount_path: str) -> dict[str, Any]:
-        """Explain that live volume unmount is unavailable in the installed SDK."""
+        """Explain that live volume unmount is unavailable in the installed SDK.
+
+When to use: Explain that live volume unmount is unavailable in the installed SDK.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- volume_id (str; required): Input value for volume id. Follow the declared type and constraints in the input schema.
+- mount_path (str; required): Input value for mount path. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: live mounting/unmounting is not available in the installed SDK; read the returned explanation instead of retrying with different arguments."""
         opened(workspace_session)
         return {"unmounted": False, "available": False,
                 "reason": "Installed SDK exposes no live volume unmount operation."}
 
     @mcp.tool
     async def delete_volume(name: str, confirm_volume_name: str) -> dict[str, Any]:
-        """Delete a Daytona volume after exact-name confirmation."""
+        """Delete a Daytona volume after exact-name confirmation.
+
+When to use: Delete a Daytona volume after exact-name confirmation.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- confirm_volume_name (str; required): Safety confirmation: must exactly equal the volume name being deleted.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         if name != confirm_volume_name:
             raise ValueError("Deletion refused: confirmation must exactly match volume name")
         svc = (await client()).volume
@@ -842,7 +1522,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_volume_usage(workspace_session: str, path: str = ".") -> dict[str, Any]:
-        """Estimate bytes beneath a project path; Daytona SDK has no volume-specific usage endpoint."""
+        """Estimate bytes beneath a project path; Daytona SDK has no volume-specific usage endpoint.
+
+When to use: Estimate bytes beneath a project path; Daytona SDK has no volume-specific usage endpoint.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; optional; default='.'): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session)
         ws = SandboxWorkspace(s.sandbox, s.path)
         safe = ws.validate_path(path)
@@ -856,7 +1547,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def set_environment_variables(workspace_session: str, variables: dict[str, str]) -> dict[str, Any]:
-        """Set sandbox environment variables; values are never returned."""
+        """Set sandbox environment variables; values are never returned.
+
+When to use: Set sandbox environment variables; values are never returned.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- variables (dict[str, str]; required): Environment variable name/value mapping. Never expose secret values in logs or final answers.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- Secret handling: never put credentials in command-line arguments or logs. The server deliberately avoids returning plaintext secret values."""
         if not variables or len(variables) > 100:
             raise ValueError("variables must contain 1-100 entries")
         for key, value in variables.items():
@@ -868,7 +1572,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def get_environment_variables(workspace_session: str, names: list[str] | None = None) -> dict[str, Any]:
-        """List variable names; values are always redacted to avoid leaking secrets."""
+        """List variable names; values are always redacted to avoid leaking secrets.
+
+When to use: List variable names; values are always redacted to avoid leaking secrets.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- names (list[str] | None; optional; default=None): Optional allowlist of names to retrieve. When omitted, the tool follows its documented default listing behavior.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         sandbox = opened(workspace_session).sandbox
         await sandbox.refresh_data()
         env = getattr(sandbox, "env", {}) or {}
@@ -877,7 +1592,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def delete_environment_variable(workspace_session: str, name: str) -> dict[str, Any]:
-        """Remove a sandbox environment variable by name."""
+        """Remove a sandbox environment variable by name.
+
+When to use: Remove a sandbox environment variable by name.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         if not _ENV_NAME.fullmatch(name): raise ValueError("invalid environment variable name")
         await opened(workspace_session).sandbox.update_env({}, unset=[name])
         return {"name": name, "deleted": True}
@@ -885,7 +1612,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def create_secret(name: str, value: str, description: str | None = None,
                             hosts: list[str] | None = None) -> dict[str, Any]:
-        """Create a Daytona managed secret; response contains metadata only, never the value."""
+        """Create a Daytona managed secret; response contains metadata only, never the value.
+
+When to use: Create a Daytona managed secret; response contains metadata only, never the value.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- value (str; required): Value to store for the named setting/secret. Treat it as sensitive and never repeat it in a response.
+- description (str | None; optional; default=None): Additional human-readable context explaining the requested task/resource.
+- hosts (list[str] | None; optional; default=None): Optional host allowlist controlling where a managed secret may be injected.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Secret handling: never put credentials in command-line arguments or logs. The server deliberately avoids returning plaintext secret values."""
         if not _SAFE_NAME.fullmatch(name) or not value:
             raise ValueError("name must be safe and value must be non-empty")
         from daytona import CreateSecretParams
@@ -895,7 +1635,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def list_secrets(cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
-        """List managed secret metadata; SDK secret model omits plaintext secret values."""
+        """List managed secret metadata; SDK secret model omits plaintext secret values.
+
+When to use: List managed secret metadata; SDK secret model omits plaintext secret values.
+
+Arguments:
+- cursor (str | None; optional; default=None): Opaque pagination cursor returned by a previous list operation; pass unchanged to fetch the next page.
+- limit (int; optional; default=50): Maximum number of messages/records to return.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if not 1 <= limit <= 100: raise ValueError("limit must be 1-100")
         result = await (await client()).secret.list(cursor=cursor, limit=limit)
         data = _dump(result)
@@ -907,7 +1658,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def delete_secret(secret_id: str, confirm_secret_id: str) -> dict[str, Any]:
-        """Delete a Daytona managed secret after exact ID confirmation."""
+        """Delete a Daytona managed secret after exact ID confirmation.
+
+When to use: Delete a Daytona managed secret after exact ID confirmation.
+
+Arguments:
+- secret_id (str; required): Input value for secret id. Follow the declared type and constraints in the input schema.
+- confirm_secret_id (str; required): Safety confirmation: must exactly equal the secret ID being deleted.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         if not secret_id or secret_id != confirm_secret_id:
             raise ValueError("Deletion refused: confirmation must exactly match secret ID")
         await (await client()).secret.delete(secret_id)
@@ -916,7 +1678,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def build_image(name: str, base_image: str, commands: list[str] | None = None,
                           entrypoint: list[str] | None = None) -> dict[str, Any]:
-        """Build a Daytona snapshot from a base image and bounded build commands."""
+        """Build a Daytona snapshot from a base image and bounded build commands.
+
+When to use: Build a Daytona snapshot from a base image and bounded build commands.
+
+Arguments:
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- base_image (str; required): Base container image from which to build the requested image/snapshot.
+- commands (list[str] | None; optional; default=None): Ordered build commands executed while creating the image. Keep commands deterministic and avoid embedding credentials.
+- entrypoint (list[str] | None; optional; default=None): Container entrypoint argument vector; use an array of executable/argument strings.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if not _SAFE_NAME.fullmatch(name) or not base_image.strip() or len(base_image) > 512:
             raise ValueError("name and base_image are required and must be bounded")
         if commands is not None and (len(commands) > 100 or any(not c.strip() or len(c) > 4096 for c in commands)):
@@ -931,12 +1706,31 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def list_images() -> dict[str, Any]:
-        """Report that Daytona SDK exposes no image registry listing API."""
+        """Report that Daytona SDK exposes no image registry listing API.
+
+When to use: Report that Daytona SDK exposes no image registry listing API.
+
+Arguments: This tool takes no caller-supplied arguments.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         return {"available": False, "images": [], "reason": "Installed SDK has no image list API; use snapshots."}
 
     @mcp.tool
     async def get_image(image: str) -> dict[str, Any]:
-        """Report image lookup limitation; Daytona accepts image references during sandbox/snapshot creation."""
+        """Report image lookup limitation; Daytona accepts image references during sandbox/snapshot creation.
+
+When to use: Report image lookup limitation; Daytona accepts image references during sandbox/snapshot creation.
+
+Arguments:
+- image (str; required): Container image reference used when creating a sandbox or snapshot.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         return {"available": False, "image": image,
                 "reason": "Installed SDK has no image registry lookup API."}
 
@@ -945,7 +1739,23 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
                                         cpu: int = 2, memory_gib: int = 4,
                                         disk_gib: int = 8, target: str | None = None,
                                         volume_mounts: list[dict[str, str]] | None = None) -> dict[str, Any]:
-        """Create a detached sandbox from an image reference and explicit resources."""
+        """Create a detached sandbox from an image reference and explicit resources.
+
+When to use: Create a detached sandbox from an image reference and explicit resources.
+
+Arguments:
+- image (str; required): Container image reference used when creating a sandbox or snapshot.
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+- cpu (int; optional; default=2): Requested virtual CPU count. Actual availability and quota enforcement are determined by Daytona.
+- memory_gib (int; optional; default=4): Requested memory size in GiB. Actual availability and quota enforcement are determined by Daytona.
+- disk_gib (int; optional; default=8): Requested disk size in GiB. Actual availability and quota enforcement are determined by Daytona.
+- target (str | None; optional; default=None): Daytona target/region selected for a newly created sandbox; existing sandbox placement may be immutable.
+- volume_mounts (list[dict[str, str]] | None; optional; default=None): Input value for volume mounts. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         if not image.strip() or len(image) > 512: raise ValueError("invalid image reference")
         if not _SAFE_NAME.fullmatch(project_id): raise ValueError("invalid project_id")
         for key, value in (("cpu", cpu), ("memory_gib", memory_gib), ("disk_gib", disk_gib)):
@@ -968,17 +1778,54 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def configure_resources(workspace_session: str, cpu: int | None = None,
                                   memory_gib: int | None = None, disk_gib: int | None = None) -> dict[str, Any]:
-        """Configure CPU/RAM/disk using Daytona's resize operation."""
+        """Configure CPU/RAM/disk using Daytona's resize operation.
+
+When to use: Configure CPU/RAM/disk using Daytona's resize operation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- cpu (int | None; optional; default=None): Requested virtual CPU count. Actual availability and quota enforcement are determined by Daytona.
+- memory_gib (int | None; optional; default=None): Requested memory size in GiB. Actual availability and quota enforcement are determined by Daytona.
+- disk_gib (int | None; optional; default=None): Requested disk size in GiB. Actual availability and quota enforcement are determined by Daytona.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await resize_sandbox_impl(workspace_session, cpu, memory_gib, disk_gib)
 
     @mcp.tool
     async def configure_gpu(workspace_session: str, gpu: int, gpu_type: str | None = None) -> dict[str, Any]:
-        """Request a GPU resize; actual availability is determined by Daytona's response."""
+        """Request a GPU resize; actual availability is determined by Daytona's response.
+
+When to use: Request a GPU resize; actual availability is determined by Daytona's response.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- gpu (int; required): Requested GPU count. Actual availability and quota enforcement are determined by Daytona.
+- gpu_type (str | None; optional; default=None): Optional Daytona GPU type/model selector supported by the account.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await resize_sandbox_impl(workspace_session, gpu=gpu, gpu_type=gpu_type)
 
     @mcp.tool
     async def configure_region(workspace_session: str, target: str) -> dict[str, Any]:
-        """Explain region immutability: target is selected at sandbox creation, not mutable in place."""
+        """Explain region immutability: target is selected at sandbox creation, not mutable in place.
+
+When to use: Explain region immutability: target is selected at sandbox creation, not mutable in place.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- target (str; required): Daytona target/region selected for a newly created sandbox; existing sandbox placement may be immutable.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
         s = opened(workspace_session).sandbox
         return {"changed": False, "current_target": getattr(s, "target", None),
                 "requested_target": target,
@@ -986,7 +1833,17 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def computer_get_screen_size(workspace_session: str) -> dict[str, Any]:
-        """Get display geometry when Daytona computer-use is available and running."""
+        """Get display geometry when Daytona computer-use is available and running.
+
+When to use: Get display geometry when Daytona computer-use is available and running.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         status = await s.computer_use.get_status()
         if str(getattr(status, "status", "")).casefold() != "running":
@@ -996,7 +1853,17 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def computer_screenshot(workspace_session: str) -> ToolResult | dict[str, Any]:
-        """Capture a real Daytona desktop screenshot as base64 image data when GUI support is active."""
+        """Capture a real Daytona desktop screenshot as base64 image data when GUI support is active.
+
+When to use: Capture a real Daytona desktop screenshot as base64 image data when GUI support is active.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: ToolResult | dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session).sandbox
         status = await s.computer_use.get_status()
         if str(getattr(status, "status", "")).casefold() != "running":
@@ -1032,7 +1899,22 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def computer_click(workspace_session: str, x: int, y: int,
                              button: str = "left", double: bool = False) -> dict[str, Any]:
-        """Click a coordinate on the active Daytona desktop after display bounds validation."""
+        """Click a coordinate on the active Daytona desktop after display bounds validation.
+
+When to use: Click a coordinate on the active Daytona desktop after display bounds validation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- x (int; required): Horizontal screen coordinate in pixels, measured from the top-left of the Daytona desktop.
+- y (int; required): Vertical screen coordinate in pixels, measured from the top-left of the Daytona desktop.
+- button (str; optional; default='left'): Mouse button to use for the click.
+- double (bool; optional; default=False): When true, perform a double-click instead of a single click.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
         s, info = pair; size = dimensions(info)
@@ -1044,7 +1926,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def computer_type(workspace_session: str, text: str) -> dict[str, Any]:
-        """Type text using Daytona computer-use keyboard after checking GUI availability."""
+        """Type text using Daytona computer-use keyboard after checking GUI availability.
+
+When to use: Type text using Daytona computer-use keyboard after checking GUI availability.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- text (str; required): Text to type or submit. It is sent to the target terminal, desktop, or conversation as documented by the tool.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
         if len(text) > 10000: raise ValueError("text exceeds 10000 characters")
@@ -1054,7 +1948,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def computer_keypress(workspace_session: str, key: str,
                                 modifiers: list[str] | None = None) -> dict[str, Any]:
-        """Press a key or key chord through Daytona computer-use."""
+        """Press a key or key chord through Daytona computer-use.
+
+When to use: Press a key or key chord through Daytona computer-use.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- key (str; required): Keyboard key name understood by the desktop input API.
+- modifiers (list[str] | None; optional; default=None): Optional modifier keys to hold with the keypress, such as Ctrl, Alt, or Shift.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
         if not key or len(key) > 100: raise ValueError("key must be 1-100 characters")
@@ -1064,7 +1971,22 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def computer_scroll(workspace_session: str, x: int, y: int,
                               direction: str, amount: int = 1) -> dict[str, Any]:
-        """Scroll the active Daytona desktop at a validated screen coordinate."""
+        """Scroll the active Daytona desktop at a validated screen coordinate.
+
+When to use: Scroll the active Daytona desktop at a validated screen coordinate.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- x (int; required): Horizontal screen coordinate in pixels, measured from the top-left of the Daytona desktop.
+- y (int; required): Vertical screen coordinate in pixels, measured from the top-left of the Daytona desktop.
+- direction (str; required): Scroll direction supported by the desktop control tool.
+- amount (int; optional; default=1): Number of scroll units/steps to perform.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
         if direction not in {"up", "down", "left", "right"} or not 1 <= amount <= 100:
@@ -1133,12 +2055,33 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def inspect_project(workspace_session: str) -> dict[str, Any]:
-        """Inspect project files, package manager, scripts, and likely run entry points."""
+        """Inspect project files, package manager, scripts, and likely run entry points.
+
+When to use: Inspect project files, package manager, scripts, and likely run entry points.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         return await inspect_project_impl(workspace_session)
 
     @mcp.tool
     async def analyze_project_structure(workspace_session: str, depth: int = 3) -> dict[str, Any]:
-        """Return a bounded recursive project tree using Daytona filesystem listing."""
+        """Return a bounded recursive project tree using Daytona filesystem listing.
+
+When to use: Return a bounded recursive project tree using Daytona filesystem listing.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- depth (int; optional; default=3): Maximum directory-tree recursion depth. Keep it bounded for large repositories.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if not 1 <= depth <= 10: raise ValueError("depth must be 1-10")
         s = opened(workspace_session)
         entries = await s.sandbox.fs.list_files(s.path, depth=depth)
@@ -1146,7 +2089,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def setup_project(workspace_session: str, command: str | None = None) -> dict[str, Any]:
-        """Inspect package markers and optionally run an explicitly requested setup command."""
+        """Inspect package markers and optionally run an explicitly requested setup command.
+
+When to use: Inspect package markers and optionally run an explicitly requested setup command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         info = await inspect_project_impl(workspace_session)
         if command is None:
             return {"actions": info["actions"], "files_affected": [], "commands_executed": [],
@@ -1160,7 +2114,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def run_project(workspace_session: str, command: str | None = None,
                           port: int | None = None) -> dict[str, Any]:
-        """Inspect the project and start a caller-specified application command."""
+        """Inspect the project and start a caller-specified application command.
+
+When to use: Inspect the project and start a caller-specified application command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- port (int | None; optional; default=None): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         info = await inspect_project_impl(workspace_session)
         if not command:
             command = next(iter(info["suggested_run_commands"]), None)
@@ -1178,7 +2145,18 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def debug_project(workspace_session: str, process_id: str) -> dict[str, Any]:
-        """Summarize tracked process status and captured output for debugging."""
+        """Summarize tracked process status and captured output for debugging.
+
+When to use: Summarize tracked process status and captured output for debugging.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         result = terminal.result(workspace_session, process_id)
         combined = result["stdout"] + "\n" + result["stderr"]
         errors = [line for line in combined.splitlines() if re.search(r"error|exception|traceback", line, re.IGNORECASE)][-50:]
@@ -1190,7 +2168,19 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def test_project(workspace_session: str, command: str | None = None,
                            cwd: str = ".") -> dict[str, Any]:
-        """Run the test workflow and return a structured execution report."""
+        """Run the test workflow and return a structured execution report.
+
+When to use: Run the test workflow and return a structured execution report.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str | None; optional; default=None): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         result = await run_validation(workspace_session, "tests", command, cwd)
         return {"actions": ["started test run"], "files_affected": [],
                 "commands_executed": [result["command"]], "execution_status": result["status"],
@@ -1199,7 +2189,17 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def review_changes(workspace_session: str) -> dict[str, Any]:
-        """Review working tree status using Daytona Git; reports changed paths only."""
+        """Review working tree status using Daytona Git; reports changed paths only.
+
+When to use: Review working tree status using Daytona Git; reports changed paths only.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = opened(workspace_session)
         status = await s.sandbox.git.status(s.path)
         changes = [_dump(x) for x in getattr(status, "file_status", [])]
@@ -1209,7 +2209,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
 
     @mcp.tool
     async def deploy_preview(workspace_session: str, command: str, port: int) -> dict[str, Any]:
-        """Start the requested preview server and return status; call again after it binds to get URL."""
+        """Start the requested preview server and return status; call again after it binds to get URL.
+
+When to use: Start the requested preview server and return status; call again after it binds to get URL.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str; required): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- port (int; required): TCP port used by the application inside the sandbox (not a host-machine port).
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         s = opened(workspace_session)
         process = await terminal.start(workspace_session, s.sandbox, s.path, command, "deploy preview")
         preview = await get_application_preview(workspace_session, port)
@@ -1222,7 +2235,20 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     @mcp.tool
     async def cleanup_project(workspace_session: str, action: str,
                               confirm_sandbox_id: str | None = None) -> dict[str, Any]:
-        """Stop or delete project sandbox; deletion requires exact sandbox ID confirmation."""
+        """Stop or delete project sandbox; deletion requires exact sandbox ID confirmation.
+
+When to use: Stop or delete project sandbox; deletion requires exact sandbox ID confirmation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- action (str; required): Requested cleanup/control action. Use only the explicitly supported action values.
+- confirm_sandbox_id (str | None; optional; default=None): Safety confirmation: must exactly equal the target sandbox ID returned by the server. Do not guess or omit it.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Safety: deletion is destructive and may permanently remove sandbox data. Stop is reversible; delete only when explicitly requested and after matching the exact sandbox ID."""
         s = opened(workspace_session)
         if action == "stop":
             await s.sandbox.stop(timeout=60)

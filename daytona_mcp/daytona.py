@@ -25,6 +25,15 @@ def normalize_daytona_api_url(value: str | None) -> str | None:
     return normalized.rstrip("/")
 
 
+def sandbox_state_name(sandbox: Any, default: str = "unknown") -> str:
+    """Return a stable state name for SDK enums and plain-string test doubles."""
+    raw = getattr(sandbox, "state", None)
+    if raw is None:
+        return default
+    value = getattr(raw, "value", None) or getattr(raw, "name", None) or str(raw)
+    return str(value).rsplit(".", 1)[-1].casefold()
+
+
 class DaytonaClient(Protocol):
     async def get(self, sandbox_id: str) -> Any: ...
     async def create(self) -> Any: ...
@@ -73,9 +82,11 @@ class DaytonaManager:
                 if project is None:
                     raise KeyError(f"Unknown project_id: {project_id}")
             else:
-                state = str(getattr(sandbox, "state", "")).casefold()
+                state = sandbox_state_name(sandbox)
                 if state not in {"started", "running", "active"}:
                     await sandbox.start()
+                    state = sandbox_state_name(sandbox, "started")
+                self.store.update_sandbox_state(project_id, state or "started")
                 workspace = project["workspace_path"]
                 if not workspace:
                     workspace = await self._ensure_project_directory(project, sandbox)
@@ -85,6 +96,7 @@ class DaytonaManager:
         sandbox = await client.create()
         workspace = await self._ensure_project_directory(project, sandbox)
         self.store.set_sandbox(project_id, sandbox.id, workspace)
+        self.store.update_sandbox_state(project_id, sandbox_state_name(sandbox, "started"))
         return sandbox, workspace
 
     async def _ensure_project_directory(self, project: dict, sandbox: Any) -> str:
@@ -120,7 +132,7 @@ class DaytonaManager:
     async def start_project(self, project_id: str) -> dict:
         sandbox, workspace = await self.get_project_sandbox(project_id)
         return {"project_id": project_id, "sandbox_id": sandbox.id,
-                "sandbox_state": str(getattr(sandbox, "state", "started")), "workspace_path": workspace}
+                "sandbox_state": sandbox_state_name(sandbox, "started"), "workspace_path": workspace}
 
     async def stop_project(self, project_id: str) -> dict:
         project = self.store.get_project(project_id)
@@ -131,6 +143,7 @@ class DaytonaManager:
         client = await self.client()
         sandbox = await client.get(project["sandbox_id"])
         await sandbox.stop()
+        self.store.update_sandbox_state(project_id, "stopped")
         return {"project_id": project_id, "sandbox_id": sandbox.id, "status": "stopped"}
 
     async def restart_project(self, project_id: str) -> dict:

@@ -14,7 +14,7 @@ from fastmcp.server.lifespan import lifespan as fastmcp_lifespan
 from fastmcp.tools.base import ToolResult
 
 from .advanced import register_advanced_tools
-from .daytona import DaytonaManager
+from .daytona import DaytonaManager, sandbox_state_name
 from .edits import FileEditStore
 from .github_app import (
     GitHubApp,
@@ -65,8 +65,9 @@ def create_server(
     manager: DaytonaManager | None = None,
     github_app: GitHubApp | None = None,
     nexus_api: SaviraNexusAPI | None = None,
+    legacy_sqlite_path: str | Path | None = None,
 ) -> tuple[FastMCP, ProjectStore, WorkspaceRuntime]:
-    store = manager.store if manager else ProjectStore(database_path)
+    store = manager.store if manager else ProjectStore(database_path, legacy_sqlite_path=legacy_sqlite_path)
     daytona = manager or DaytonaManager(store)
     runtime = WorkspaceRuntime(daytona)
     nexus = nexus_api or SaviraNexusAPI()
@@ -106,13 +107,35 @@ def create_server(
 
     @mcp.tool
     def list_projects() -> list[dict[str, Any]]:
-        """List configured projects and their persistent Daytona sandbox IDs."""
+        """List configured projects and their persistent Daytona sandbox IDs.
+
+When to use: List configured projects and their persistent Daytona sandbox IDs.
+
+Arguments: This tool takes no caller-supplied arguments.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return store.list_projects()
 
     @mcp.tool
     def create_project(project_id: str, name: str, repo_url: str | None = None,
                        default_branch: str = "main") -> dict[str, Any]:
-        """Register a project. Its Daytona sandbox is created only by open_project."""
+        """Register a project. Its Daytona sandbox is created only by open_project.
+
+When to use: Register a project. Its Daytona sandbox is created only by open_project.
+
+Arguments:
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+- name (str; required): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- repo_url (str | None; optional; default=None): GitHub repository URL registered to the project. The server validates and scopes GitHub App access to this repository.
+- default_branch (str; optional; default='main'): Branch to use when initializing a repository/project, commonly 'main'.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Workflow: registration does not create a sandbox. Call open_project after registration to create/reuse the persistent Daytona sandbox and obtain a workspace_session."""
         if (not project_id or len(project_id) > 80
                 or not project_id[0].isalnum()
                 or any(not (char.isalnum() or char in "._-") for char in project_id)):
@@ -164,6 +187,7 @@ def create_server(
                     session.path = clone_path
                     store.set_workspace_path(session.project_id, clone_path)
                     store.mark_repository_initialized(session.project_id)
+                    store.update_current_branch(session.project_id, getattr(status, "current_branch", project["default_branch"]))
                     return {"url": f"https://github.com/{repo}.git",
                             "branch": getattr(status, "current_branch", project["default_branch"]),
                             "verified": True, "cloned_now": False,
@@ -213,6 +237,7 @@ def create_server(
             session.path = clone_path
             store.set_workspace_path(session.project_id, clone_path)
         store.mark_repository_initialized(session.project_id)
+        store.update_current_branch(session.project_id, getattr(status, "current_branch", project["default_branch"]))
         return {
             "url": f"https://github.com/{repo}.git",
             "branch": getattr(status, "current_branch", project["default_branch"]),
@@ -223,7 +248,17 @@ def create_server(
 
     @mcp.tool
     async def open_project(project_id: str) -> dict[str, Any]:
-        """Open/create the project's persistent Daytona sandbox; returns session token."""
+        """Open/create the project's persistent Daytona sandbox; returns session token.
+
+When to use: Open/create the project's persistent Daytona sandbox; returns session token.
+
+Arguments:
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Workflow: call list_projects first if the project ID is unknown. This opens or reuses the persistent sandbox, verifies/clones its registered repository when configured, and returns the workspace_session required by project-scoped tools."""
         lock = project_open_locks.setdefault(project_id, asyncio.Lock())
         async with lock:
             token, session = await runtime.open(project_id)
@@ -232,7 +267,7 @@ def create_server(
                 repository = await ensure_repository_checkout(session, project) if project and project.get("repo_url") else None
                 return {"project_id": project_id, "workspace_session": token,
                         "sandbox_id": session.sandbox.id,
-                        "sandbox_state": str(getattr(session.sandbox, "state", "started")),
+                        "sandbox_state": sandbox_state_name(session.sandbox, "started"),
                         "workspace_path": session.path,
                         "repository": repository}
             except Exception:
@@ -241,7 +276,17 @@ def create_server(
 
     @mcp.tool
     async def clone_repository(workspace_session: str) -> dict[str, Any]:
-        """Clone or verify the repository registered to this project, without overwriting workspace files."""
+        """Clone or verify the repository registered to this project, without overwriting workspace files.
+
+When to use: Clone or verify the repository registered to this project, without overwriting workspace files.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         session = runtime.get(workspace_session)
         project = store.get_project(session.project_id)
         result = await ensure_repository_checkout(session, project)
@@ -249,7 +294,17 @@ def create_server(
 
     @mcp.tool
     async def check_github_repository_access(workspace_session: str) -> dict[str, Any]:
-        """Check whether this running MCP can authenticate to the project's registered GitHub repository."""
+        """Check whether this running MCP can authenticate to the project's registered GitHub repository.
+
+When to use: Check whether this running MCP can authenticate to the project's registered GitHub repository.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         session = runtime.get(workspace_session)
         project = store.get_project(session.project_id)
         if not project or not project.get("repo_url"):
@@ -280,7 +335,20 @@ def create_server(
     async def fork_github_repository(workspace_session: str, organization: str | None = None,
                                      name: str | None = None,
                                      default_branch_only: bool = False) -> dict[str, Any]:
-        """Fork the registered GitHub repository using the configured GitHub App installation."""
+        """Fork the registered GitHub repository using the configured GitHub App installation.
+
+When to use: Fork the registered GitHub repository using the configured GitHub App installation.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- organization (str | None; optional; default=None): Optional GitHub account or organization that should own the fork.
+- name (str | None; optional; default=None): Name or identifier of the Daytona resource. Use the exact name returned by its corresponding create/list tool.
+- default_branch_only (bool; optional; default=False): When true, create a fork containing only the source repository's default branch.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if organization is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,39}", organization):
             raise ValueError("organization must be a valid GitHub account or organization name")
         if name is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name):
@@ -309,81 +377,236 @@ def create_server(
 
     @mcp.tool
     async def start_project_sandbox(project_id: str) -> dict[str, Any]:
-        """Start or create the Daytona sandbox associated with a project."""
+        """Start or create the Daytona sandbox associated with a project.
+
+When to use: Start or create the Daytona sandbox associated with a project.
+
+Arguments:
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return await daytona.start_project(project_id)
 
     @mcp.tool
     async def stop_project_sandbox(project_id: str) -> dict[str, Any]:
-        """Stop the project's Daytona sandbox. Daytona retains its filesystem."""
+        """Stop the project's Daytona sandbox. Daytona retains its filesystem.
+
+When to use: Stop the project's Daytona sandbox. Daytona retains its filesystem.
+
+Arguments:
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         return await daytona.stop_project(project_id)
 
     @mcp.tool
     async def restart_project_sandbox(project_id: str) -> dict[str, Any]:
-        """Restart the project's Daytona sandbox."""
+        """Restart the project's Daytona sandbox.
+
+When to use: Restart the project's Daytona sandbox.
+
+Arguments:
+- project_id (str; required): Stable ID of the registered project. Use the exact ID from list_projects; it selects that project's persistent sandbox.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Operational guidance: use the returned identifiers and status fields to drive the next step. If the tool reports a limitation or failure, explain it accurately and do not claim the requested action succeeded."""
         return await daytona.restart_project(project_id)
 
     @mcp.tool
     async def list_directory(workspace_session: str, path: str = ".") -> list[dict[str, Any]]:
-        """List entries in a project directory inside Daytona."""
+        """List entries in a project directory inside Daytona.
+
+When to use: List entries in a project directory inside Daytona.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; optional; default='.'): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).list_directory(path)
 
     @mcp.tool
     async def get_file_info(workspace_session: str, path: str) -> dict[str, Any]:
-        """Get metadata for a file or directory in Daytona."""
+        """Get metadata for a file or directory in Daytona.
+
+When to use: Get metadata for a file or directory in Daytona.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).get_file_info(path)
 
     @mcp.tool
     async def delete_file(workspace_session: str, path: str, recursive: bool = False) -> dict[str, Any]:
-        """Delete an item inside the Daytona project workspace, optionally recursively."""
+        """Delete an item inside the Daytona project workspace, optionally recursively.
+
+When to use: Delete an item inside the Daytona project workspace, optionally recursively.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- recursive (bool; optional; default=False): When true, apply the operation recursively to a directory and its descendants. Use only when the user explicitly intends the full subtree.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).delete_file(path, recursive)
 
     @mcp.tool
     async def read_file(workspace_session: str, path: str, start_line: int | None = None,
                         end_line: int | None = None, max_bytes: int = 2_000_000) -> dict[str, Any]:
-        """Read UTF-8 text or selected 1-based lines from a Daytona project file."""
+        """Read UTF-8 text or selected 1-based lines from a Daytona project file.
+
+When to use: Read UTF-8 text or selected 1-based lines from a Daytona project file.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- start_line (int | None; optional; default=None): Inclusive, 1-based starting line number. Use together with end_line to read or replace a specific line range.
+- end_line (int | None; optional; default=None): Inclusive, 1-based ending line number. Must be greater than or equal to start_line.
+- max_bytes (int; optional; default=2000000): Maximum number of bytes to return in this response. Increase only when more output is genuinely needed.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).read_file(path, start_line, end_line, max_bytes)
 
     @mcp.tool
     async def write_file(workspace_session: str, path: str, content: str,
                          mode: str = "overwrite") -> dict[str, Any]:
-        """Write or append UTF-8 text inside the Daytona project."""
+        """Write or append UTF-8 text inside the Daytona project.
+
+When to use: Write or append UTF-8 text inside the Daytona project.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- content (str; required): Text or payload to write/send. For file writes this is the complete content unless mode says append.
+- mode (str; optional; default='overwrite'): Operation mode controlling whether content is overwritten/appended or how a change is applied. Use only documented values.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).write_file(path, content, mode)
 
     @mcp.tool
     async def create_directory(workspace_session: str, path: str) -> dict[str, Any]:
-        """Create a directory under the Daytona project workspace."""
+        """Create a directory under the Daytona project workspace.
+
+When to use: Create a directory under the Daytona project workspace.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).create_directory(path)
 
     @mcp.tool
     async def replace_text(workspace_session: str, path: str, old_text: str, new_text: str,
                            replace_all: bool = False) -> dict[str, Any]:
-        """Replace an exact text block in a file without rewriting it manually."""
+        """Replace an exact text block in a file without rewriting it manually.
+
+When to use: Replace an exact text block in a file without rewriting it manually.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- old_text (str; required): Exact existing text to find. Include enough surrounding context to make the match unambiguous.
+- new_text (str; required): Text to substitute for old_text. Use replace_all only when every occurrence should change.
+- replace_all (bool; optional; default=False): Input value for replace all. Follow the declared type and constraints in the input schema.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).replace_text(path, old_text, new_text, replace_all)
 
     @mcp.tool
     async def edit_file_lines(workspace_session: str, path: str, start_line: int, end_line: int,
                               replacement: str) -> dict[str, Any]:
-        """Replace an inclusive 1-based line range with new text."""
+        """Replace an inclusive 1-based line range with new text.
+
+When to use: Replace an inclusive 1-based line range with new text.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- path (str; required): Path relative to the project workspace root unless the tool explicitly documents another base. Use '.' for the workspace root.
+- start_line (int; required): Inclusive, 1-based starting line number. Use together with end_line to read or replace a specific line range.
+- end_line (int; required): Inclusive, 1-based ending line number. Must be greater than or equal to start_line.
+- replacement (str; required): Replacement text for the selected content or line range.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).edit_file_lines(path, start_line, end_line, replacement)
 
     @mcp.tool
     async def search_files(workspace_session: str, pattern: str = "*",
                            content_pattern: str | None = None, max_results: int = 100) -> list[dict[str, Any]]:
-        """Search project filenames and optionally regex-match UTF-8 file contents."""
+        """Search project filenames and optionally regex-match UTF-8 file contents.
+
+When to use: Search project filenames and optionally regex-match UTF-8 file contents.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pattern (str; optional; default='*'): Filename glob or search pattern. If content_pattern is supplied, the tool may also interpret it as a regular expression.
+- content_pattern (str | None; optional; default=None): Regular expression used to match file contents. Escape regex metacharacters when you intend literal text.
+- max_results (int; optional; default=100): Input value for max results. Follow the declared type and constraints in the input schema.
+
+Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         return await SandboxWorkspace(s.sandbox, s.path).search_files(pattern, content_pattern, max_results)
 
     @mcp.tool(app=_TERMINAL_APP)
     async def open_terminal_session(workspace_session: str) -> ToolResult:
-        """Open the live terminal panel for commands running in this Daytona project."""
+        """Open the live terminal panel for commands running in this Daytona project.
+
+When to use: Open the live terminal panel for commands running in this Daytona project.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         s = runtime.get(workspace_session)
         await terminal.ensure_session(workspace_session, s.sandbox)
         payload = {"workspace_session": workspace_session, "project_id": s.project_id,
@@ -395,7 +618,21 @@ def create_server(
     @mcp.tool(app=_TERMINAL_APP)
     async def execute_command(ctx: Context, workspace_session: str, command: str,
                               cwd: str = ".", label: str | None = None) -> ToolResult:
-        """Start a shell command asynchronously in Daytona. Its live output appears in the terminal panel."""
+        """Start a shell command asynchronously in Daytona. Its live output appears in the terminal panel.
+
+When to use: Start a shell command asynchronously in Daytona. Its live output appears in the terminal panel.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- command (str; required): Explicit shell command to run in the sandbox. Do not assume a package manager or script; inspect the project first when unsure.
+- cwd (str; optional; default='.'): Working directory for the operation, relative to the project workspace root. Defaults to '.'.
+- label (str | None; optional; default=None): Input value for label. Follow the declared type and constraints in the input schema.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         s = runtime.get(workspace_session)
         if not command.strip():
             raise ValueError("command must not be empty")
@@ -412,7 +649,17 @@ def create_server(
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def list_terminal_sessions(workspace_session: str) -> dict[str, Any]:
-        """List commands owned by this open Daytona workspace for the terminal app."""
+        """List commands owned by this open Daytona workspace for the terminal app.
+
+When to use: List commands owned by this open Daytona workspace for the terminal app.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         if workspace_session not in runtime.sessions:
             return {
                 "processes": [],
@@ -425,19 +672,56 @@ def create_server(
     async def terminal_ui_read_output(workspace_session: str, process_id: str,
                                       stdout_offset: int = 0, stderr_offset: int = 0,
                                       max_bytes: int = 65536) -> dict[str, Any]:
-        """Read new command output bytes for the live Daytona terminal panel."""
+        """Read new command output bytes for the live Daytona terminal panel.
+
+When to use: Read new command output bytes for the live Daytona terminal panel.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- stdout_offset (int; optional; default=0): Byte offset into stdout from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- stderr_offset (int; optional; default=0): Byte offset into stderr from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- max_bytes (int; optional; default=65536): Maximum number of bytes to return in this response. Increase only when more output is genuinely needed.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def terminal_ui_stop_process(workspace_session: str, process_id: str) -> dict[str, Any]:
-        """Send Ctrl+C to one running Daytona command from the terminal panel."""
+        """Send Ctrl+C to one running Daytona command from the terminal panel.
+
+When to use: Send Ctrl+C to one running Daytona command from the terminal panel.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await terminal.stop(workspace_session, process_id, s.sandbox)
 
     @mcp.tool
     async def get_process_status(workspace_session: str, process_id: str) -> dict[str, Any]:
-        """Get the status, exact command, working directory, and exit code for a Daytona command."""
+        """Get the status, exact command, working directory, and exit code for a Daytona command.
+
+When to use: Get the status, exact command, working directory, and exit code for a Daytona command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         return terminal.status(workspace_session, process_id)
 
@@ -445,26 +729,77 @@ def create_server(
     async def get_process_output(workspace_session: str, process_id: str,
                                  stdout_offset: int = 0, stderr_offset: int = 0,
                                  max_bytes: int = 65536) -> dict[str, Any]:
-        """Fetch incremental stdout and stderr output for a Daytona command."""
+        """Fetch incremental stdout and stderr output for a Daytona command.
+
+When to use: Fetch incremental stdout and stderr output for a Daytona command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- stdout_offset (int; optional; default=0): Byte offset into stdout from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- stderr_offset (int; optional; default=0): Byte offset into stderr from which to read. Pass the returned next offset on the next poll to avoid repeating output.
+- max_bytes (int; optional; default=65536): Maximum number of bytes to return in this response. Increase only when more output is genuinely needed.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
 
     @mcp.tool
     async def terminate_process(workspace_session: str, process_id: str) -> dict[str, Any]:
-        """Interrupt one running command in the current Daytona workspace."""
+        """Interrupt one running command in the current Daytona workspace.
+
+When to use: Interrupt one running command in the current Daytona workspace.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await terminal.stop(workspace_session, process_id, s.sandbox)
 
     @mcp.tool
     async def get_process_result(workspace_session: str, process_id: str,
                                  tail_chars: int = 65536) -> dict[str, Any]:
-        """Get final status and bounded output tails for a Daytona command."""
+        """Get final status and bounded output tails for a Daytona command.
+
+When to use: Get final status and bounded output tails for a Daytona command.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- process_id (str; required): Process identifier returned when the command was started. It is scoped to the current MCP workspace/session.
+- tail_chars (int; optional; default=65536): Maximum number of trailing characters to include from captured process output.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         return terminal.result(workspace_session, process_id, tail_chars)
 
     @mcp.tool(app=_FILE_APP)
     async def propose_file_edit(workspace_session: str, file_path: str, proposed_content: str) -> ToolResult:
-        """Show an existing file's proposed replacement as a diff; the file stays unchanged until accepted."""
+        """Show an existing file's proposed replacement as a diff; the file stays unchanged until accepted.
+
+When to use: Show an existing file's proposed replacement as a diff; the file stays unchanged until accepted.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- file_path (str; required): Path of the file to edit, relative to the project workspace root.
+- proposed_content (str; required): Complete proposed replacement content for the target file. The existing file remains unchanged until the proposal is accepted.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Review pattern: proposing changes does not modify the files. Inspect the returned diff, then call the corresponding accept tool only when the change is approved."""
         s = runtime.get(workspace_session)
         view = await edits.propose_one(workspace_session, SandboxWorkspace(s.sandbox, s.path), file_path, proposed_content)
         return ToolResult(content=f"Pending edit for {view['path']}. Review the diff and accept or reject it.",
@@ -473,7 +808,19 @@ def create_server(
 
     @mcp.tool(app=_FILE_APP)
     async def propose_file_changes(workspace_session: str, changes: list[dict[str, Any]]) -> ToolResult:
-        """Prepare create, modify, or delete changes for up to 100 files without applying them."""
+        """Prepare create, modify, or delete changes for up to 100 files without applying them.
+
+When to use: Prepare create, modify, or delete changes for up to 100 files without applying them.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- changes (list[dict[str, Any]]; required): List of per-file change objects. Follow the exact object schema in the tool's input schema; include only intended paths and operations.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Review pattern: proposing changes does not modify the files. Inspect the returned diff, then call the corresponding accept tool only when the change is approved."""
         s = runtime.get(workspace_session)
         view = await edits.propose_many(workspace_session, SandboxWorkspace(s.sandbox, s.path), changes)
         return ToolResult(content=f"Pending change set with {len(view['files'])} files. Review each diff before accepting.",
@@ -482,7 +829,20 @@ def create_server(
 
     @mcp.tool(app=_FILE_APP)
     async def apply_file_changes(workspace_session: str, changes: list[dict[str, Any]]) -> ToolResult:
-        """Apply a multi-file change set immediately and open the diff panel with safe revert controls."""
+        """Apply a multi-file change set immediately and open the diff panel with safe revert controls.
+
+When to use: Apply a multi-file change set immediately and open the diff panel with safe revert controls.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- changes (list[dict[str, Any]]; required): List of per-file change objects. Follow the exact object schema in the tool's input schema; include only intended paths and operations.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- Review pattern: this applies changes. Prefer the propose/review/accept workflow when user review is expected; use immediate apply only when authorized."""
         s = runtime.get(workspace_session)
         workspace = SandboxWorkspace(s.sandbox, s.path)
         view = await edits.propose_many(workspace_session, workspace, changes)
@@ -495,7 +855,18 @@ def create_server(
 
     @mcp.tool(app=_FILE_APP)
     async def get_file_change_set(workspace_session: str, change_set_id: str) -> ToolResult:
-        """Retrieve all proposed file changes and their current resolution states."""
+        """Retrieve all proposed file changes and their current resolution states.
+
+When to use: Retrieve all proposed file changes and their current resolution states.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_set_id (str; required): Identifier returned by propose_file_changes/apply_file_changes. Use it to inspect, accept, reject, or revert that exact batch.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         view = edits.get_set(workspace_session, change_set_id)
         return ToolResult(content="Retrieved change set.", structured_content={**view, "workspace_session": workspace_session},
@@ -503,43 +874,126 @@ def create_server(
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def accept_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
-        """Apply one pending file edit after verifying the source file has not changed."""
+        """Apply one pending file edit after verifying the source file has not changed.
+
+When to use: Apply one pending file edit after verifying the source file has not changed.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_id (str; required): Identifier returned by propose_file_edit or a change-set operation. It identifies one specific file change.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Review pattern: this applies changes. Prefer the propose/review/accept workflow when user review is expected; use immediate apply only when authorized."""
         s = runtime.get(workspace_session)
         return await edits.accept(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def reject_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
-        """Reject one pending file edit without changing the project file."""
+        """Reject one pending file edit without changing the project file.
+
+When to use: Reject one pending file edit without changing the project file.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_id (str; required): Identifier returned by propose_file_edit or a change-set operation. It identifies one specific file change.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         runtime.get(workspace_session)
         return edits.reject(workspace_session, change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def revert_file_edit(workspace_session: str, change_id: str) -> dict[str, Any]:
-        """Safely undo one accepted file edit if its applied content is still present."""
+        """Safely undo one accepted file edit if its applied content is still present.
+
+When to use: Safely undo one accepted file edit if its applied content is still present.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_id (str; required): Identifier returned by propose_file_edit or a change-set operation. It identifies one specific file change.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await edits.revert(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_id)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def accept_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
-        """Accept each pending change in a multi-file change set."""
+        """Accept each pending change in a multi-file change set.
+
+When to use: Accept each pending change in a multi-file change set.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_set_id (str; required): Identifier returned by propose_file_changes/apply_file_changes. Use it to inspect, accept, reject, or revert that exact batch.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Review pattern: this applies changes. Prefer the propose/review/accept workflow when user review is expected; use immediate apply only when authorized."""
         s = runtime.get(workspace_session)
         return await edits.resolve_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id, True)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def reject_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
-        """Reject each pending change in a multi-file change set."""
+        """Reject each pending change in a multi-file change set.
+
+When to use: Reject each pending change in a multi-file change set.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_set_id (str; required): Identifier returned by propose_file_changes/apply_file_changes. Use it to inspect, accept, reject, or revert that exact batch.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await edits.resolve_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id, False)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def revert_all_file_changes(workspace_session: str, change_set_id: str) -> dict[str, Any]:
-        """Safely undo accepted changes in a multi-file change set."""
+        """Safely undo accepted changes in a multi-file change set.
+
+When to use: Safely undo accepted changes in a multi-file change set.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_set_id (str; required): Identifier returned by propose_file_changes/apply_file_changes. Use it to inspect, accept, reject, or revert that exact batch.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         s = runtime.get(workspace_session)
         return await edits.revert_all(workspace_session, SandboxWorkspace(s.sandbox, s.path), change_set_id)
 
     @mcp.tool(app=_FILE_APP)
     async def get_file_diff(workspace_session: str, change_id: str) -> ToolResult:
-        """Retrieve one proposed file change and render its diff review panel."""
+        """Retrieve one proposed file change and render its diff review panel.
+
+When to use: Retrieve one proposed file change and render its diff review panel.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- change_id (str; required): Identifier returned by propose_file_edit or a change-set operation. It identifies one specific file change.
+
+Returns: ToolResult. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         runtime.get(workspace_session)
         view = edits.get(workspace_session, change_id)
         return ToolResult(content=f"Retrieved diff for {view['path']}.",
@@ -573,7 +1027,18 @@ def create_server(
 
     @mcp.tool
     async def create_git_branch(workspace_session: str, branch: str) -> dict[str, str]:
-        """Create and check out a new branch in the project's GitHub checkout."""
+        """Create and check out a new branch in the project's GitHub checkout.
+
+When to use: Create and check out a new branch in the project's GitHub checkout.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- branch (str; required): Git branch name. Must be a valid branch; omit only when the tool documents that it uses the current branch.
+
+Returns: dict[str, str]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         validate_git_branch(branch)
         s = runtime.get(workspace_session)
         repository_for(s)
@@ -583,7 +1048,23 @@ def create_server(
     @mcp.tool
     async def commit_and_push(workspace_session: str, files: list[str], message: str,
                               author_name: str, author_email: str) -> dict[str, str]:
-        """Commit selected changed paths and push the current branch to the scoped GitHub repository."""
+        """Commit selected changed paths and push the current branch to the scoped GitHub repository.
+
+When to use: Commit selected changed paths and push the current branch to the scoped GitHub repository.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- files (list[str]; required): Explicit list of file paths to include. Prefer exact paths; destructive or Git operations must never be broadened to unrelated files.
+- message (str; required): Human-readable message or content. For commits, use a concise imperative summary; for chat/task tools, provide the actual message to deliver.
+- author_name (str; required): Git commit author display name.
+- author_email (str; required): Git commit author email address.
+
+Returns: dict[str, str]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
         if not message.strip() or not author_name.strip() or not author_email.strip():
             raise ValueError("files, commit message, author_name, and author_email are required")
         s = runtime.get(workspace_session)
@@ -621,7 +1102,20 @@ def create_server(
 
     @mcp.tool
     async def push_branch(workspace_session: str, branch: str | None = None) -> dict[str, str]:
-        """Push already committed changes using a short-lived GitHub App token."""
+        """Push already committed changes using a short-lived GitHub App token.
+
+When to use: Push already committed changes using a short-lived GitHub App token.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- branch (str | None; optional; default=None): Git branch name. Must be a valid branch; omit only when the tool documents that it uses the current branch.
+
+Returns: dict[str, str]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
+- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
         s = runtime.get(workspace_session)
         repo = repository_for(s)
         await verify_origin(s, repo)
@@ -642,7 +1136,22 @@ def create_server(
     @mcp.tool
     async def create_pull_request(workspace_session: str, head: str, base: str, title: str,
                                   body: str = "", draft: bool = False) -> dict[str, Any]:
-        """Open a GitHub pull request from a pushed branch. This does not merge it."""
+        """Open a GitHub pull request from a pushed branch. This does not merge it.
+
+When to use: Open a GitHub pull request from a pushed branch. This does not merge it.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- head (str; required): Source branch for a pull request.
+- base (str; required): Target/base branch for a pull request.
+- title (str; required): Short descriptive title for the task, ticket, pull request, or resource.
+- body (str; optional; default=''): Input value for body. Follow the declared type and constraints in the input schema.
+- draft (bool; optional; default=False): When true, create a draft pull request rather than marking it ready for review.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
         validate_git_branch(head)
         validate_git_branch(base)
         if head == base or not title.strip():
@@ -661,7 +1170,21 @@ def create_server(
     @mcp.tool
     async def merge_pull_request(workspace_session: str, pull_number: int,
                                  merge_method: str = "squash", expected_head_sha: str | None = None) -> dict[str, Any]:
-        """Merge a GitHub pull request when explicitly requested; branch rules still apply."""
+        """Merge a GitHub pull request when explicitly requested; branch rules still apply.
+
+When to use: Merge a GitHub pull request when explicitly requested; branch rules still apply.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
+- pull_number (int; required): GitHub pull-request number in the registered repository.
+- merge_method (str; optional; default='squash'): GitHub merge strategy. Supported values are merge, squash, and rebase when documented by the tool.
+- expected_head_sha (str | None; optional; default=None): Optional expected source-branch commit SHA; use it to prevent merging if the PR head changed since review.
+
+Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
+
+Important behavior:
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         if pull_number < 1 or merge_method not in {"merge", "squash", "rebase"}:
             raise ValueError("pull_number must be positive and merge_method must be merge, squash, or rebase")
         s = runtime.get(workspace_session)

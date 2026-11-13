@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import logging
+import os
 from pathlib import Path
 
 import uvicorn
@@ -21,12 +21,20 @@ def main() -> None:
     )
     host = os.environ.get("DAYTONA_MCP_HOST", "127.0.0.1")
     port = int(os.environ.get("DAYTONA_MCP_PORT", "8432"))
-    database = os.environ.get("DAYTONA_MCP_DATABASE", "./data/daytona-mcp.sqlite3")
-    if database != ":memory:":
+    # PostgreSQL is the durable source of truth when configured. Import the
+    # previous local SQLite registry once (idempotently) to preserve sandbox IDs.
+    database = os.environ.get("SAVIRA_DATABASE_URL") or os.environ.get(
+        "DAYTONA_MCP_DATABASE", "./data/daytona-mcp.sqlite3"
+    )
+    legacy_sqlite = project_dir / "data" / "daytona-mcp.sqlite3"
+    if "://" not in database and database != ":memory:":
         database_path = Path(database)
         if not database_path.is_absolute():
             database = str((project_dir / database_path).resolve())
-    mcp, _, _runtime = create_server(database)
+    mcp, _, _runtime = create_server(
+        database,
+        legacy_sqlite_path=legacy_sqlite if "://" in database else None,
+    )
     app = mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True)
     uvicorn.run(app, host=host, port=port, log_level=os.environ.get("LOG_LEVEL", "info").lower())
 

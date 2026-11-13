@@ -158,3 +158,8 @@ uv run pytest -q
 ```
 
 The unit tests use fake Daytona and GitHub objects with temporary SQLite databases; they do not consume Daytona credits. Live sandboxes require credentials and are not started during tests.
+
+
+## Persistent project registry
+
+Set SAVIRA_DATABASE_URL in .env to use the shared PostgreSQL database as the source of truth for project and Daytona sandbox mappings. On first startup, the MCP imports data/daytona-mcp.sqlite3 idempotently, preserving project IDs, sandbox IDs, workspace paths, repository settings, and task history. The old SQLite file is retained as a backup. Daytona MCP uses its own daytona_mcp_projects and daytona_mcp_tasks tables to avoid collisions with SaviraNexus application tables. If SAVIRA_DATABASE_URL is unset, local SQLite remains available for development.
