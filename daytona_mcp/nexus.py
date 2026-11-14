@@ -475,7 +475,7 @@ Returns: dict[str, list[str]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session)
+        session = await runtime.get(workspace_session)
         return await check_required_config_files(
             session.sandbox, session.path, required_paths
         )
@@ -545,7 +545,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.create_ticket(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -575,7 +575,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.get_ticket(
             ticket_id=ticket_id,
             task_id=task_id,
@@ -599,7 +599,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.list_tickets(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -628,7 +628,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         result = await api.report_task_status(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -660,7 +660,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.request_voice_session(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -682,7 +682,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.get_task_control(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -710,7 +710,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.list_call_messages(
             call_id=call_id,
             task_id=task_id,
@@ -740,7 +740,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.send_call_message(
             call_id=call_id,
             task_id=task_id,
@@ -782,7 +782,7 @@ Returns: list[dict[str, Any]]. The result is the operation's structured outcome;
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.poll_task_inbox(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,
@@ -809,7 +809,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.reply_to_task_message(
             task_id=task_id,
             sandbox_external_id=session.sandbox.id,

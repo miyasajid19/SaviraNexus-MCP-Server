@@ -9,6 +9,33 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def git_identity_config_command(identity: tuple[str, str]) -> str:
+    """Persist the configured identity as this project's sandbox Git default."""
+    name, email = identity
+    if any("\n" in value or "\r" in value for value in identity):
+        raise ValueError("Git author name and email must each be a single line.")
+    return (
+        f"git config --global user.name {shlex.quote(name)} && "
+        f"git config --global user.email {shlex.quote(email)}"
+    )
+
+
+def git_identity_environment_prefix(identity: tuple[str, str] | None) -> str:
+    """Set author and committer identity for Git commits started in the terminal."""
+    if identity is None:
+        return ""
+    name, email = identity
+    if any("\n" in value or "\r" in value for value in identity):
+        raise ValueError("Git author name and email must each be a single line.")
+    exports = (
+        ("GIT_AUTHOR_NAME", name),
+        ("GIT_AUTHOR_EMAIL", email),
+        ("GIT_COMMITTER_NAME", name),
+        ("GIT_COMMITTER_EMAIL", email),
+    )
+    return "; ".join(f"export {key}={shlex.quote(value)}" for key, value in exports) + "; "
+
+
 @dataclass
 class CommandRecord:
     process_id: str
@@ -77,6 +104,7 @@ class DaytonaTerminal:
     async def start(
         self, workspace_session: str, sandbox: Any, cwd: str,
         command: str, label: str | None = None, project_id: str | None = None,
+        git_identity: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         if not command.strip() or len(command) > 32_768:
             raise ValueError("command must contain 1 to 32768 characters")
@@ -89,7 +117,8 @@ class DaytonaTerminal:
         terminal = await self.ensure_session(workspace_session, sandbox, project_id)
         from daytona import SessionExecuteRequest
 
-        wrapped = f"cd {shlex.quote(cwd)} && {command}"
+        identity_prefix = git_identity_environment_prefix(git_identity)
+        wrapped = f"{identity_prefix}cd {shlex.quote(cwd)} && {command}"
         response = await sandbox.process.execute_session_command(
             terminal.session_id,
             SessionExecuteRequest(command=wrapped, run_async=True, suppress_input_echo=True),

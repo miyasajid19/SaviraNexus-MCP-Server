@@ -25,7 +25,7 @@ from .github_app import (
 )
 from .nexus import SaviraNexusAPI, register_nexus_tools
 from .store import ProjectStore
-from .terminal import DaytonaTerminal
+from .terminal import DaytonaTerminal, git_identity_config_command
 from .workspace import SandboxWorkspace
 
 _FILE_DIFF_URI = "ui://daytona-mcp/file-diff-v1.html"
@@ -773,15 +773,22 @@ Returns: ToolResult. The result is the operation's structured outcome; inspect r
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
-- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
+- Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported.
+- Git identity: terminal commands receive GIT_USERNAME/GIT_EMAIL as Git author and committer environment values, so shell-created commits use the configured identity."""
         s = await runtime.get(workspace_session)
         if not command.strip():
             raise ValueError("command must not be empty")
         selected = SandboxWorkspace(s.sandbox, s.path)
         full_cwd = selected.validate_path(cwd)
         await ctx.report_progress(progress=0, total=1, message="Starting command in Daytona")
+        git_identity = configured_git_identity()
+        identity_command = git_identity_config_command(git_identity)
+        identity_result = await s.sandbox.process.exec(identity_command, cwd=s.path, timeout=20)
+        if getattr(identity_result, "exit_code", None) != 0:
+            raise RuntimeError("Could not configure the Git author and committer identity in the Daytona sandbox.")
         result = await terminal.start(
-            workspace_session, s.sandbox, full_cwd, command, label, project_id=s.project_id,
+            workspace_session, s.sandbox, full_cwd, command, label,
+            project_id=s.project_id, git_identity=git_identity,
         )
         result.update({"workspace_session": workspace_session, "project_id": s.project_id,
                        "sandbox_id": s.sandbox.id})
@@ -1209,7 +1216,7 @@ Returns: dict[str, str]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
-- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. Commit author identity must come from GIT_USERNAME and GIT_EMAIL in the FastMCP Cloud environment. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
+- GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. Commits use GIT_USERNAME and GIT_EMAIL; pushes use GH_TOKEN so the personal account is the pusher. commit_and_push stages only explicitly selected files; push_branch pushes existing commits."""
         if not message.strip():
             raise ValueError("files and commit message are required")
         author_name, author_email = configured_git_identity()
@@ -1227,7 +1234,11 @@ Important behavior:
                       if getattr(entry.staging, "value", str(entry.staging)) != "Unmodified"]
         if pre_staged:
             raise ValueError("Refusing to commit because the repository already has staged changes; inspect or unstage them first.")
-        token = await github.repo_token(repo, write_contents=True)
+        token = github.require_user_token(repo)
+        identity_command = git_identity_config_command((author_name, author_email))
+        identity_result = await s.sandbox.process.exec(identity_command, cwd=s.path, timeout=20)
+        if getattr(identity_result, "exit_code", None) != 0:
+            raise RuntimeError("Could not configure the Git author and committer identity in the Daytona sandbox.")
         await s.sandbox.git.add(s.path, files)
         staged_status = await s.sandbox.git.status(s.path)
         selected = {path.casefold() for path in files}
@@ -1248,9 +1259,9 @@ Important behavior:
 
     @mcp.tool
     async def push_branch(workspace_session: str, branch: str | None = None) -> dict[str, str]:
-        """Push already committed changes using a short-lived GitHub App token.
+        """Push already committed changes using the user's GitHub personal token.
 
-When to use: Push already committed changes using a short-lived GitHub App token.
+When to use: Push already committed changes using the user's GitHub personal token.
 
 Arguments:
 - workspace_session (str; required): Session token returned by open_project. Required for all operations scoped to an opened project; reuse it unchanged.
@@ -1262,6 +1273,7 @@ Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
 - GitHub pattern: the repository is taken from the project registration and origin is verified before credentials are used. commit_and_push stages only the explicitly selected files; push_branch pushes commits already present on the selected/current branch."""
+        configured_git_identity()
         s = await runtime.get(workspace_session)
         repo = repository_for(s)
         await verify_origin(s, repo)
@@ -1271,7 +1283,7 @@ Important behavior:
         if not target_branch:
             raise ValueError("Could not determine the current branch; provide branch explicitly.")
         validate_git_branch(target_branch)
-        token = await github.repo_token(repo, write_contents=True)
+        token = github.require_user_token(repo)
         try:
             await s.sandbox.git.push(s.path, username="x-access-token", password=token,
                                      branch=target_branch, set_upstream=True)
@@ -1298,7 +1310,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
-- Git identity: require GIT_USERNAME and GIT_EMAIL to be configured in the FastMCP Cloud environment before opening the PR. The commits on the head branch must have been created with that identity. GitHub attributes the pull-request creator to the GitHub App installation; these variables set commit author identity, not the API-authenticated PR creator."""
+- Identity: commits use GIT_USERNAME and GIT_EMAIL. Pull requests and merges use GH_TOKEN, so GitHub attributes those actions to the personal account that owns the token, not the GitHub App bot. The GitHub App remains available for app-scoped operations."""
         configured_git_identity()
         validate_git_branch(head)
         validate_git_branch(base)
@@ -1306,7 +1318,7 @@ Important behavior:
             raise ValueError("Provide distinct head/base branches and a non-empty title")
         s = await runtime.get(workspace_session)
         repo = repository_for(s)
-        token = await github.repo_token(repo, write_pull_requests=True)
+        token = github.require_user_token(repo)
         owner, name = repo.split("/", 1)
         data = await github.api_request(
             "POST", f"https://api.github.com/repos/{quote(owner)}/{quote(name)}/pulls", token,
@@ -1333,11 +1345,12 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
+        configured_git_identity()
         if pull_number < 1 or merge_method not in {"merge", "squash", "rebase"}:
             raise ValueError("pull_number must be positive and merge_method must be merge, squash, or rebase")
         s = await runtime.get(workspace_session)
         repo = repository_for(s)
-        token = await github.repo_token(repo, write_contents=True)
+        token = github.require_user_token(repo)
         owner, name = repo.split("/", 1)
         body: dict[str, Any] = {"merge_method": merge_method}
         if expected_head_sha:

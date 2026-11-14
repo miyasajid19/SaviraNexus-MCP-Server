@@ -319,3 +319,78 @@ async def test_nexus_register_task_awaits_workspace_runtime_before_reading_sandb
         "sandbox_display_name": "testing-files sandbox",
         "sandbox_workspace_path": "/home/daytona/projects/testing-files",
     }
+
+
+
+@pytest.mark.asyncio
+async def test_nexus_check_task_inbox_awaits_workspace_runtime_before_reading_sandbox():
+    from types import SimpleNamespace
+
+    polled = {}
+
+    class FakeManager:
+        store = object()
+
+    class FakeNexusAPI:
+        async def poll_task_inbox(self, **kwargs):
+            polled.update(kwargs)
+            return [{"id": "message-1", "content": "Please continue."}]
+
+    mcp, _store, runtime = create_server(
+        "unused", manager=FakeManager(), nexus_api=FakeNexusAPI()
+    )
+
+    async def fake_get(workspace_session, *, touch_activity=True):
+        assert workspace_session == "workspace-token"
+        assert touch_activity is False
+        return SimpleNamespace(sandbox=SimpleNamespace(id="sandbox-123"))
+
+    runtime.get = fake_get
+    tool = await mcp.get_tool("nexus_check_task_inbox")
+    assert tool is not None
+    messages = await tool.run({
+        "workspace_session": "workspace-token",
+        "agent_session_id": "chat-session-1",
+        "task_id": "task-123",
+        "limit": 7,
+    })
+
+    assert not messages.is_error
+    assert polled == {
+        "task_id": "task-123",
+        "sandbox_external_id": "sandbox-123",
+        "agent_session_id": "chat-session-1",
+        "limit": 7,
+    }
+
+
+def test_all_nexus_workspace_runtime_lookups_are_awaited():
+    import ast
+    from pathlib import Path
+
+    source_path = Path(__file__).parents[1] / "daytona_mcp" / "nexus.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    parents = {
+        child: parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
+
+    unawaited = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if (
+            isinstance(function, ast.Attribute)
+            and function.attr == "get"
+            and isinstance(function.value, ast.Name)
+            and function.value.id == "runtime"
+            and not isinstance(parents.get(node), ast.Await)
+        ):
+            unawaited.append(node.lineno)
+
+    assert unawaited == [], (
+        "Every async Nexus handler must await WorkspaceRuntime.get(); "
+        f"unawaited calls at lines: {unawaited}"
+    )
