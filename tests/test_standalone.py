@@ -195,9 +195,9 @@ async def test_idle_monitor_stops_and_reuses_the_same_sandbox(tmp_path, postgres
     assert client.sandbox.state == "stopped"
     assert manager.is_auto_stopped("idle")
     # Nexus task/ticket polling only needs the saved sandbox identity, not a running sandbox.
-    assert runtime.get(token, touch_activity=False).project_id == "idle"
+    assert (await runtime.get(token, touch_activity=False)).project_id == "idle"
     with pytest.raises(ValueError, match="stopped after inactivity"):
-        runtime.get(token)
+        await runtime.get(token)
 
     resumed, resumed_workspace = await manager.get_project_sandbox("idle")
     assert resumed.id == original_id
@@ -235,10 +235,10 @@ async def test_metadata_only_session_access_does_not_reset_sandbox_idle_timer(tm
     token, _opened = await runtime.open("metadata")
     store.touch_project("metadata", at=1234.5)
 
-    runtime.get(token, touch_activity=False)
+    await runtime.get(token, touch_activity=False)
     assert store.get_project("metadata")["last_activity_at"] == 1234.5
 
-    runtime.get(token)
+    await runtime.get(token)
     assert store.get_project("metadata")["last_activity_at"] > 1234.5
 
 
@@ -562,3 +562,35 @@ async def test_manager_enforces_global_running_sandbox_cap(tmp_path, postgres_ur
     with pytest.raises(RuntimeError, match="capacity reached: 5/5"):
         await manager.get_project_sandbox("sixth")
     assert client.created == 0
+
+
+@pytest.mark.asyncio
+async def test_workspace_session_is_rehydrated_from_postgres_by_another_runtime(postgres_url):
+    store = ProjectStore(postgres_url)
+    store.create_project("rehydrate", "Session rehydration")
+    client = FakeClient()
+    first_manager = DaytonaManager(store, client)
+    _first_mcp, _first_store, first_runtime = create_server(postgres_url, manager=first_manager)
+
+    token, opened = await first_runtime.open("rehydrate")
+    saved = store.get_workspace_session(token)
+    assert saved is not None
+    assert saved["project_id"] == "rehydrate"
+    assert saved["sandbox_id"] == opened.sandbox.id
+    assert token not in str(saved)
+
+    # A distinct runtime instance has an empty in-memory registry, like a
+    # request routed to another worker or a server process after restart.
+    second_manager = DaytonaManager(store, client)
+    _second_mcp, _second_store, second_runtime = create_server(postgres_url, manager=second_manager)
+    restored = await second_runtime.get(token, touch_activity=False)
+
+    assert restored.project_id == "rehydrate"
+    assert restored.sandbox.id == opened.sandbox.id
+    assert restored.path == opened.path
+    assert token in second_runtime.sessions
+
+    await second_runtime.revoke(token)
+    assert store.get_workspace_session(token) is None
+    with pytest.raises(ValueError, match="Invalid or expired workspace_session"):
+        await first_runtime.get(token, touch_activity=False)

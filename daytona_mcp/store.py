@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -66,9 +67,18 @@ class ProjectStore:
             command TEXT NOT NULL, status TEXT NOT NULL, output TEXT, exit_code INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, completed_at TEXT
         )"""
+        workspace_session_schema = """CREATE TABLE IF NOT EXISTS workspace_sessions (
+            token_hash TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            sandbox_id TEXT NOT NULL,
+            workspace_path TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL
+        )"""
         with self._connection() as db:
             self._execute(db, project_schema)
             self._execute(db, task_schema)
+            self._execute(db, workspace_session_schema)
             for name, definition in columns.items():
                 self._execute(db, f"ALTER TABLE projects ADD COLUMN IF NOT EXISTS {name} {definition}")
             self._execute(
@@ -201,6 +211,57 @@ class ProjectStore:
         with self._connection() as db:
             row = self._execute(db, "SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         return dict(row) if row else None
+
+    @staticmethod
+    def _workspace_token_hash(token: str) -> str:
+        if not isinstance(token, str) or len(token) < 32 or len(token) > 256:
+            raise ValueError("workspace_session token is invalid.")
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def create_workspace_session(
+        self, token: str, project_id: str, sandbox_id: str, workspace_path: str,
+        ttl_seconds: int = 604800,
+    ) -> None:
+        if ttl_seconds < 60 or ttl_seconds > 2592000:
+            raise ValueError("workspace session TTL must be between 60 seconds and 30 days.")
+        now = time.time()
+        token_hash = self._workspace_token_hash(token)
+        with self._connection() as db:
+            self._execute(db, "DELETE FROM workspace_sessions WHERE expires_at<=?", (now,))
+            self._execute(
+                db,
+                "INSERT INTO workspace_sessions(token_hash,project_id,sandbox_id,workspace_path,created_at,expires_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (token_hash, project_id, sandbox_id, workspace_path, now, now + ttl_seconds),
+            )
+
+    def get_workspace_session(self, token: str) -> dict[str, Any] | None:
+        token_hash = self._workspace_token_hash(token)
+        with self._connection() as db:
+            row = self._execute(
+                db,
+                "SELECT project_id,sandbox_id,workspace_path,created_at,expires_at "
+                "FROM workspace_sessions WHERE token_hash=? AND expires_at>?",
+                (token_hash, time.time()),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_workspace_session(self, token: str) -> None:
+        token_hash = self._workspace_token_hash(token)
+        with self._connection() as db:
+            self._execute(db, "DELETE FROM workspace_sessions WHERE token_hash=?", (token_hash,))
+
+    def delete_project_workspace_sessions(self, project_id: str) -> None:
+        with self._connection() as db:
+            self._execute(db, "DELETE FROM workspace_sessions WHERE project_id=?", (project_id,))
+
+    def update_workspace_sessions_path(self, project_id: str, sandbox_id: str, workspace_path: str) -> None:
+        with self._connection() as db:
+            self._execute(
+                db,
+                "UPDATE workspace_sessions SET workspace_path=? WHERE project_id=? AND sandbox_id=?",
+                (workspace_path, project_id, sandbox_id),
+            )
 
     def close(self) -> None:
         """Connections are scoped to individual operations; nothing remains open."""

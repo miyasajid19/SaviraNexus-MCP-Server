@@ -43,7 +43,7 @@ Host-device microphone capture and local playback/notification sounds cannot be 
 - Diff proposals are in-memory and expire when the Daytona MCP process restarts. Accept/revert checks the current file contents before writing; Daytona's file API does not provide atomic compare-and-swap, so a simultaneous external write between check and write cannot be ruled out.
 - Command monitor sessions are held in memory by the MCP process. Logs are retained up to a bounded size per stream; command records disappear on server restart even if a sandbox process continues.
 - Idle shutdown activity and project settings are persisted in the project registry. The monitor only protects commands and PTYs tracked by this MCP process; the current runtime requires a single MCP instance or session affinity.
-- This server must currently run as one process/instance: workspace session tokens, diff proposals, and terminal command state are process-local. A database migration alone does not make multi-replica deployment safe; that runtime state must also move to shared storage or be routed consistently.
+- Workspace session capabilities are stored in PostgreSQL as SHA-256 token hashes with project, sandbox, workspace-path, and expiry metadata. Each tool call checks the durable record, so sessions can be rehydrated after a worker change or server restart; revocation is consistent across workers. Diff proposals, terminal command records/output watchers, PTYs, previews, and validation state remain process-local. Until those are moved to shared storage or independently recoverable from Daytona, run a single MCP instance or use strict session affinity for those features.
 
 ## Verified Daytona API references
 

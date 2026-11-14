@@ -82,8 +82,8 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
     """Register Daytona capabilities backed by APIs in the installed SDK."""
     state = AdvancedRuntime()
 
-    def opened(workspace_session: str):
-        return runtime.get(workspace_session)
+    async def opened(workspace_session: str):
+        return await runtime.get(workspace_session)
 
     async def client():
         return await manager.client()
@@ -92,7 +92,7 @@ def register_advanced_tools(mcp: FastMCP, manager: Any, runtime: Any,
         record = state.previews.setdefault((workspace_session, port), {"tokens": [], "created_at": time.time()})
         if len(record["tokens"]) >= 20:
             raise ValueError("Preview URL limit reached for this port; call close_port before creating another.")
-        link = await opened(workspace_session).sandbox.create_signed_preview_url(
+        link = await (await opened(workspace_session)).sandbox.create_signed_preview_url(
             port, expires_in_seconds=3600)
         record["tokens"].append(getattr(link, "token", None))
         record["created_at"] = time.time()
@@ -117,8 +117,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        return sandbox_view(opened(workspace_session).sandbox)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        return sandbox_view((await opened(workspace_session)).sandbox)
 
     @mcp.tool
     async def get_sandbox_state(workspace_session: str) -> dict[str, Any]:
@@ -132,8 +132,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         return {"sandbox_id": s.id, "state": str(getattr(s, "state", "unknown")),
                 "desired_state": str(getattr(s, "desired_state", "unknown")),
                 "recoverable": getattr(s, "recoverable", None)}
@@ -150,8 +150,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         return {k: _dump(getattr(s, k, None)) for k in ("cpu", "memory", "disk", "gpu", "gpu_type")}
 
     @mcp.tool
@@ -199,8 +199,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         await s.pause(timeout=60)
         return {"sandbox_id": s.id, "state": str(getattr(s, "state", "paused")), "operation": "pause_requested"}
 
@@ -216,8 +216,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         await s.start(timeout=60)
         await s.wait_for_sandbox_start(timeout=60)
         await s.refresh_data()
@@ -236,10 +236,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if name and not _SAFE_NAME.fullmatch(name):
             raise ValueError("name must be 1-80 safe letters, numbers, dot, underscore, or dash")
-        forked = await opened(workspace_session).sandbox.fork(name=name, timeout=120)
+        forked = await (await opened(workspace_session)).sandbox.fork(name=name, timeout=120)
         return {"sandbox": sandbox_view(forked), "project_association": "detached"}
 
     async def resize_sandbox_impl(workspace_session: str, cpu: int | None = None,
@@ -259,7 +259,7 @@ Important behavior:
                 args["gpu_type"] = GpuType(gpu_type)
             except ValueError:
                 raise ValueError("gpu_type is not recognized by the installed Daytona SDK") from None
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         await s.resize(Resources(**args), timeout=120)
         await s.wait_for_resize_complete(timeout=120)
         await s.refresh_data()
@@ -284,11 +284,11 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await resize_sandbox_impl(workspace_session, cpu, memory_gib, disk_gib, gpu, gpu_type)
 
     async def delete_sandbox_impl(workspace_session: str, confirm_sandbox_id: str) -> dict[str, Any]:
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         if confirm_sandbox_id != s.id:
             raise ValueError("Deletion refused: confirm_sandbox_id must exactly match the sandbox ID")
         related_sessions = {token for token, session in runtime.sessions.items()
@@ -304,7 +304,9 @@ Important behavior:
             raise ValueError("Stop active processes and PTYs before deleting the sandbox: " +
                              ", ".join([*active, *active_ptys]))
         await s.delete(timeout=120, wait=True)
-        manager.store.clear_sandbox(opened(workspace_session).project_id)
+        project_id = (await opened(workspace_session)).project_id
+        manager.store.clear_sandbox(project_id)
+        manager.store.delete_project_workspace_sessions(project_id)
         for token, session in list(runtime.sessions.items()):
             if session.sandbox.id == s.id:
                 runtime.sessions.pop(token, None)
@@ -326,7 +328,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
 - Safety: deletion is destructive and may permanently remove sandbox data. Stop is reversible; delete only when explicitly requested and after matching the exact sandbox ID."""
         return await delete_sandbox_impl(workspace_session, confirm_sandbox_id)
@@ -344,10 +346,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not _SAFE_NAME.fullmatch(name):
             raise ValueError("name must be 1-80 safe letters, numbers, dot, underscore, or dash")
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         await s.create_snapshot(name, timeout=300)
         snapshot = await (await client()).snapshot.get(name)
         return _dump(snapshot)
@@ -421,13 +423,13 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Safety: snapshot restoration creates a separate sandbox; deletion is irreversible. Supply the exact confirmation value required by the schema."""
         if name != confirm_snapshot_name:
             raise ValueError("Restore refused: confirmation must exactly match the snapshot name")
         if new_sandbox_name and not _SAFE_NAME.fullmatch(new_sandbox_name):
             raise ValueError("new_sandbox_name is not valid")
-        current = opened(workspace_session)
+        current = await opened(workspace_session)
         snapshot = await (await client()).snapshot.get(name)
         source_id = (getattr(snapshot, "source_sandbox_id", None)
                      or getattr(snapshot, "source_sandbox", None))
@@ -487,12 +489,12 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not 1 <= rows <= 300 or not 1 <= cols <= 500:
             raise ValueError("rows must be 1-300 and cols 1-500")
         if command is not None and len(command) > 4096:
             raise ValueError("command exceeds 4096 characters")
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         active_for_session = sum(p.workspace_session == workspace_session and p.status not in _PTY_TERMINAL_STATES
                                  for p in state.ptys.values())
         active_global = sum(p.status not in _PTY_TERMINAL_STATES for p in state.ptys.values())
@@ -588,13 +590,13 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
         if len(data) > 65536:
             raise ValueError("PTY input exceeds 65536 characters")
-        opened(workspace_session)
+        await opened(workspace_session)
         await record.handle.send_input(data)
         record.last_activity_at = time.time()
         return {"pty_id": pty_id, "sent_chars": len(data), "status": record.status}
@@ -614,13 +616,13 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not 1 <= max_chars <= 100_000:
             raise ValueError("max_chars must be between 1 and 100000")
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
-        opened(workspace_session)
+        await opened(workspace_session)
         record.last_activity_at = time.time()
         joined = "".join(record.output)
         text = joined[-max_chars:]
@@ -642,13 +644,13 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
         if not 1 <= rows <= 300 or not 1 <= cols <= 500:
             raise ValueError("rows must be 1-300 and cols 1-500")
-        opened(workspace_session)
+        await opened(workspace_session)
         from daytona import PtySize
         info = await record.handle.resize(PtySize(rows=rows, cols=cols))
         record.last_activity_at = time.time()
@@ -667,12 +669,12 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         record = state.ptys.get(pty_id)
         if not record or record.workspace_session != workspace_session:
             raise ValueError("Unknown or inaccessible pty_id")
-        opened(workspace_session)
+        await opened(workspace_session)
         if record.status not in _PTY_TERMINAL_STATES:
             try:
                 await record.handle.kill()
@@ -699,12 +701,12 @@ Arguments:
 Returns: list[dict[str, Any]]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        await opened(workspace_session)
         local = [{"pty_id": p.session_id, "status": p.status, "started_at": p.started_at,
                   "buffered_chars": p.output_chars, "source": "mcp"} for p in state.ptys.values()
                  if p.workspace_session == workspace_session and p.status not in _PTY_TERMINAL_STATES]
-        remote = await opened(workspace_session).sandbox.process.list_pty_sessions()
+        remote = await (await opened(workspace_session)).sandbox.process.list_pty_sessions()
         known = {item["pty_id"] for item in local}
         local.extend({"pty_id": getattr(item, "id", None) or getattr(item, "session_id", None),
                       "status": "running" if getattr(item, "active", False) else "closed",
@@ -714,7 +716,7 @@ Important behavior:
         return local
 
     async def discover_ports(workspace_session: str) -> dict[str, Any]:
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         result = await s.sandbox.process.exec("ss -ltnH", cwd=s.path, timeout=10)
         if getattr(result, "exit_code", 1) != 0:
             return {"ports": [], "available": False,
@@ -739,7 +741,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await discover_ports(workspace_session)
 
     @mcp.tool
@@ -755,7 +757,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not 1 <= port <= 65535:
             raise ValueError("port must be between 1 and 65535")
         link = await signed_preview(workspace_session, port)
@@ -775,7 +777,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not 1 <= port <= 65535:
             raise ValueError("port must be between 1 and 65535")
         link = await signed_preview(workspace_session, port)
@@ -802,7 +804,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await get_port_status_impl(workspace_session, port)
 
     @mcp.tool
@@ -818,7 +820,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         old = state.previews.get((workspace_session, port))
         if old is None:
@@ -831,7 +833,7 @@ Important behavior:
         remaining = []
         for token in tokens:
             try:
-                await opened(workspace_session).sandbox.expire_signed_preview_url(port, token)
+                await (await opened(workspace_session)).sandbox.expire_signed_preview_url(port, token)
             except Exception as exc:  # noqa: BLE001 - report SDK errors without leaking tokens
                 errors.append(type(exc).__name__)
                 remaining.append(token)
@@ -855,7 +857,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         status = await get_port_status_impl(workspace_session, port)
         if not status["listening"]:
             return {**status, "preview_url": None}
@@ -881,8 +883,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        await opened(workspace_session)
         return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
 
     @mcp.tool
@@ -898,8 +900,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        await opened(workspace_session)
         if not 1 <= tail_chars <= 200000:
             raise ValueError("tail_chars must be between 1 and 200000")
         items = (terminal.list_commands(workspace_session)["processes"]
@@ -922,8 +924,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        await opened(workspace_session)
         return terminal.result(workspace_session, process_id, tail_chars)
 
     @mcp.tool
@@ -938,8 +940,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        metrics = await opened(workspace_session).sandbox.get_metrics_latest()
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        metrics = await (await opened(workspace_session)).sandbox.get_metrics_latest()
         return _dump(metrics)
 
     @mcp.tool
@@ -954,8 +956,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        m = _dump(await (await opened(workspace_session)).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("cpu_count", "cpu_used_pct", "timestamp")}
 
     @mcp.tool
@@ -970,8 +972,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        m = _dump(await (await opened(workspace_session)).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("mem_total", "mem_used", "mem_cache", "timestamp")}
 
     @mcp.tool
@@ -986,8 +988,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        m = _dump(await opened(workspace_session).sandbox.get_metrics_latest())
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        m = _dump(await (await opened(workspace_session)).sandbox.get_metrics_latest())
         return {k: m.get(k) for k in ("disk_total", "disk_used", "timestamp")}
 
     @mcp.tool
@@ -1002,9 +1004,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session)
+        await opened(workspace_session)
         return {"available": False, "reason": "daytona 0.231.1 SandboxMetrics has no network counters."}
 
     @mcp.tool
@@ -1022,8 +1024,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = await opened(workspace_session)
         safe_path = SandboxWorkspace(s.sandbox, s.path).validate_path(path)
         previous = state.lsps.pop(workspace_session, None)
         if previous:
@@ -1052,11 +1054,11 @@ Arguments:
 Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         safe_path = SandboxWorkspace(s.sandbox, s.path).validate_path(path)
         if line < 0 or character < 0:
             raise ValueError("line and character are zero-based non-negative integers")
@@ -1077,11 +1079,11 @@ Arguments:
 Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         safe_path = SandboxWorkspace(s.sandbox, s.path).validate_path(path)
         await lsp.did_open(safe_path)
         return _dump(await lsp.document_symbols(safe_path))
@@ -1099,7 +1101,7 @@ Arguments:
 Returns: Any. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         lsp = state.lsps.get(workspace_session)
         if not lsp:
             raise ValueError("Call lsp_initialize first")
@@ -1119,7 +1121,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         lsp = state.lsps.pop(workspace_session, None)
         if lsp:
             await lsp.stop()
@@ -1144,10 +1146,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session); return lsp_unsupported("hover")
+        await opened(workspace_session); return lsp_unsupported("hover")
 
     @mcp.tool
     async def lsp_definition(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
@@ -1164,10 +1166,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session); return lsp_unsupported("definition")
+        await opened(workspace_session); return lsp_unsupported("definition")
 
     @mcp.tool
     async def lsp_references(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
@@ -1184,10 +1186,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session); return lsp_unsupported("references")
+        await opened(workspace_session); return lsp_unsupported("references")
 
     @mcp.tool
     async def lsp_diagnostics(workspace_session: str, path: str) -> dict[str, Any]:
@@ -1202,10 +1204,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session); return lsp_unsupported("diagnostics")
+        await opened(workspace_session); return lsp_unsupported("diagnostics")
 
     @mcp.tool
     async def lsp_code_actions(workspace_session: str, path: str, line: int, character: int) -> dict[str, Any]:
@@ -1222,14 +1224,14 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: this tool is intentionally a capability/limitation response for the installed Daytona SDK; it does not perform the named LSP operation.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        opened(workspace_session); return lsp_unsupported("code_actions")
+        await opened(workspace_session); return lsp_unsupported("code_actions")
 
     async def run_validation(workspace_session: str, kind: str, command: str | None = None,
                              cwd: str = ".") -> dict[str, Any]:
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         ws = SandboxWorkspace(s.sandbox, s.path)
         full_cwd = ws.validate_path(cwd)
         if command is None:
@@ -1289,7 +1291,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "tests", command, cwd)
 
@@ -1308,7 +1310,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "lint", command, cwd)
 
@@ -1327,7 +1329,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "typecheck", command, cwd)
 
@@ -1346,13 +1348,13 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         return await run_validation(workspace_session, "build", command, cwd)
 
     async def get_test_results_impl(workspace_session: str, process_id: str,
                                     tail_chars: int = 65536) -> dict[str, Any]:
-        opened(workspace_session)
+        await opened(workspace_session)
         run = state.test_runs.get(process_id)
         if not run or run["workspace_session"] != workspace_session:
             raise ValueError("Unknown test/build process_id")
@@ -1374,7 +1376,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await get_test_results_impl(workspace_session, process_id, tail_chars)
 
     @mcp.tool
@@ -1392,7 +1394,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await get_test_results_impl(workspace_session, process_id, tail_chars)
 
     @mcp.tool
@@ -1410,7 +1412,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         result = await get_test_results_impl(workspace_session, process_id, tail_chars)
         text = (result.get("stdout", "") + "\n" + result.get("stderr", ""))
         matches = [line for line in text.splitlines()
@@ -1478,9 +1480,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: live mounting/unmounting is not available in the installed SDK; read the returned explanation instead of retrying with different arguments."""
-        opened(workspace_session)
+        await opened(workspace_session)
         if not volume_id or not mount_path.startswith("/"):
             raise ValueError("volume_id is required and mount_path must be absolute")
         return {"mounted": False, "available": False,
@@ -1500,9 +1502,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: live mounting/unmounting is not available in the installed SDK; read the returned explanation instead of retrying with different arguments."""
-        opened(workspace_session)
+        await opened(workspace_session)
         return {"unmounted": False, "available": False,
                 "reason": "Installed SDK exposes no live volume unmount operation."}
 
@@ -1549,8 +1551,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = await opened(workspace_session)
         ws = SandboxWorkspace(s.sandbox, s.path)
         safe = ws.validate_path(path)
         result = await s.sandbox.process.exec(f"du -sb -- {shlex.quote(safe)}", cwd=s.path, timeout=10)
@@ -1574,7 +1576,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation.
 - Secret handling: never put credentials in command-line arguments or logs. The server deliberately avoids returning plaintext secret values."""
         if not variables or len(variables) > 100:
@@ -1582,7 +1584,7 @@ Important behavior:
         for key, value in variables.items():
             if not _ENV_NAME.fullmatch(key) or not isinstance(value, str) or len(value) > 32768:
                 raise ValueError(f"Invalid environment variable name/value: {key}")
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         await s.update_env(variables)
         return {"updated": sorted(variables), "values": "redacted"}
 
@@ -1599,8 +1601,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        sandbox = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        sandbox = (await opened(workspace_session)).sandbox
         await sandbox.refresh_data()
         env = getattr(sandbox, "env", {}) or {}
         selected = {k: "[REDACTED]" for k in env if names is None or k in names}
@@ -1619,10 +1621,10 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Side effects: this operation changes or controls remote workspace/GitHub state. Verify the target and scope before calling; do not broaden the requested operation."""
         if not _ENV_NAME.fullmatch(name): raise ValueError("invalid environment variable name")
-        await opened(workspace_session).sandbox.update_env({}, unset=[name])
+        await (await opened(workspace_session)).sandbox.update_env({}, unset=[name])
         return {"name": name, "deleted": True}
 
     @mcp.tool
@@ -1808,7 +1810,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await resize_sandbox_impl(workspace_session, cpu, memory_gib, disk_gib)
 
     @mcp.tool
@@ -1825,7 +1827,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await resize_sandbox_impl(workspace_session, gpu=gpu, gpu_type=gpu_type)
 
     @mcp.tool
@@ -1841,9 +1843,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Capability limitation: the installed SDK does not expose the underlying operation; this tool reports that limitation and must not be described as having completed the action."""
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         return {"changed": False, "current_target": getattr(s, "target", None),
                 "requested_target": target,
                 "reason": "The installed SDK has no in-place target/region migration operation."}
@@ -1860,8 +1862,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         status = await s.computer_use.get_status()
         if str(getattr(status, "status", "")).casefold() != "running":
             return {"available": False, "status": _dump(status), "reason": "Computer-use service is not running."}
@@ -1880,8 +1882,8 @@ Arguments:
 Returns: ToolResult | dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session).sandbox
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = (await opened(workspace_session)).sandbox
         status = await s.computer_use.get_status()
         if str(getattr(status, "status", "")).casefold() != "running":
             return {"available": False, "reason": "Computer-use service is not running.", "status": _dump(status)}
@@ -1895,7 +1897,7 @@ Important behavior:
                           structured_content={"available": True, "mime_type": "image/jpeg"})
 
     async def computer_ready(workspace_session: str):
-        s = opened(workspace_session).sandbox
+        s = (await opened(workspace_session)).sandbox
         status = await s.computer_use.get_status()
         if str(getattr(status, "status", "")).casefold() != "running":
             return None, {"available": False, "reason": "Computer-use service is not running.", "status": _dump(status)}
@@ -1930,7 +1932,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
@@ -1954,7 +1956,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
@@ -1977,7 +1979,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
@@ -2002,7 +2004,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Desktop control: these actions affect the live graphical desktop. Capture/inspect a screenshot first when coordinates or current UI state are uncertain."""
         pair, err = await computer_ready(workspace_session)
         if err: return err
@@ -2016,7 +2018,7 @@ Important behavior:
         return {"scrolled": bool(result), "direction": direction, "amount": amount}
 
     async def inspect_project_impl(workspace_session: str) -> dict[str, Any]:
-        s = opened(workspace_session); ws = SandboxWorkspace(s.sandbox, s.path)
+        s = await opened(workspace_session); ws = SandboxWorkspace(s.sandbox, s.path)
         entries = await ws.list_directory()
         names = [str(e.get("name", "")) for e in entries]
         technologies = []
@@ -2082,7 +2084,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         return await inspect_project_impl(workspace_session)
 
     @mcp.tool
@@ -2098,9 +2100,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         if not 1 <= depth <= 10: raise ValueError("depth must be 1-10")
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         entries = await s.sandbox.fs.list_files(s.path, depth=depth)
         return {"root": s.path, "depth": depth, "entries": [_dump(e) for e in entries]}
 
@@ -2117,7 +2119,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         info = await inspect_project_impl(workspace_session)
         if command is None:
             return {"actions": info["actions"], "files_affected": [], "commands_executed": [],
@@ -2143,7 +2145,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
         info = await inspect_project_impl(workspace_session)
         if not command:
@@ -2152,7 +2154,7 @@ Important behavior:
                 return {"actions": ["inspected project"], "files_affected": [], "commands_executed": [],
                         "status": "needs_command", "errors": [], "warnings": [], "project": info,
                         "suggested_next_steps": ["Provide the app start command and optional port."]}
-        s = opened(workspace_session); cwd = s.path
+        s = await opened(workspace_session); cwd = s.path
         proc = await terminal.start(workspace_session, s.sandbox, cwd, command, "run project")
         preview = await get_application_preview(workspace_session, port) if port else None
         return {"actions": ["inspected project", "started app command"], "files_affected": [],
@@ -2173,7 +2175,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         result = terminal.result(workspace_session, process_id)
         combined = result["stdout"] + "\n" + result["stderr"]
         errors = [line for line in combined.splitlines() if re.search(r"error|exception|traceback", line, re.IGNORECASE)][-50:]
@@ -2197,7 +2199,7 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         result = await run_validation(workspace_session, "tests", command, cwd)
         return {"actions": ["started test run"], "files_affected": [],
                 "commands_executed": [result["command"]], "execution_status": result["status"],
@@ -2216,8 +2218,8 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again."""
-        s = opened(workspace_session)
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
+        s = await opened(workspace_session)
         status = await s.sandbox.git.status(s.path)
         changes = [_dump(x) for x in getattr(status, "file_status", [])]
         return {"actions": ["read git status"], "files_affected": changes,
@@ -2238,9 +2240,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Execution pattern: command startup may return before completion. Save process_id, then poll get_process_status/get_process_output or the matching result tool until a terminal status is reported."""
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         process = await terminal.start(workspace_session, s.sandbox, s.path, command, "deploy preview")
         preview = await get_application_preview(workspace_session, port)
         return {"actions": ["started preview command", "checked requested port"],
@@ -2264,9 +2266,9 @@ Arguments:
 Returns: dict[str, Any]. The result is the operation's structured outcome; inspect returned status, identifiers, paths, URLs, and error details rather than assuming success.
 
 Important behavior:
-- Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
+- Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked.
 - Safety: deletion is destructive and may permanently remove sandbox data. Stop is reversible; delete only when explicitly requested and after matching the exact sandbox ID."""
-        s = opened(workspace_session)
+        s = await opened(workspace_session)
         if action == "stop":
             await s.sandbox.stop(timeout=60)
             return {"actions": ["stopped sandbox"], "status": "stopped", "files_affected": [],
