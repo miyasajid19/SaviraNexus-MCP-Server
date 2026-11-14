@@ -10,9 +10,9 @@ The agent-facing MCP server for Savira Nexus. It connects AI agents to the Savir
 - Inspect metadata and delete files/directories inside the selected sandbox workspace.
 - Propose single- or multi-file edits, view unified diffs, accept or reject individual changes, and safely revert applied changes from an inline MCP App.
 - Watch Daytona commands live in an inline terminal panel, including the exact submitted command, sandbox working directory, running state, elapsed time, exit code, stdout/stderr, and a stop control. Commands start asynchronously, so the panel can refresh while long commands continue.
-- Clone public GitHub repositories by default; clone private GitHub repositories when the optional GitHub App integration is configured.
+- Clone public GitHub repositories by default; clone private GitHub repositories when a GitHub App or Personal Access Token is configured.
 - Explicitly clone or verify the registered GitHub repository, and check whether the running MCP deployment can authenticate to it.
-- Fork an allowed GitHub repository, create branches, commit selected files and push, push an existing branch, open pull requests, and merge a pull request explicitly.
+- Create private or public GitHub repositories, clone/fork allowed repositories, create branches, commit selected files and push, open pull requests, and merge a pull request explicitly.
 - Run terminal commands and scripts inside the selected Daytona sandbox.
 - Manage Daytona sandbox state, snapshots, resources, detached forks, and sandbox creation from images.
 - Open multiple interactive PTYs, discover listening ports, create expiring signed previews, read process logs, and retrieve CPU/memory/disk metrics.
@@ -33,7 +33,7 @@ cd E:\LocalFileServer-MCP\DaytonaMCP
 uv sync --extra dev
 ```
 
-Create `E:\LocalFileServer-MCP\DaytonaMCP\.env` from `.env.example` and set Daytona credentials. For private GitHub repositories and Git operations, also configure a GitHub App as described below. The server loads this file even when started from another working directory. Keep it private and do not copy your local MCP's `.env` wholesale:
+Create `E:\LocalFileServer-MCP\DaytonaMCP\.env` from `.env.example` and set Daytona credentials. For private GitHub repositories and Git operations, configure either a GitHub App or a Personal Access Token as described below. The server loads this file even when started from another working directory. Keep it private and do not copy your local MCP's `.env` wholesale:
 
 ```dotenv
 DAYTONA_API_KEY=your_daytona_api_key
@@ -64,6 +64,14 @@ GITHUB_ALLOWED_REPOSITORIES=owner/repository,owner/another-repository
 
 Set `GITHUB_ALLOWED_REPOSITORIES=*` to allow any repository accessible to this GitHub App installation. The GitHub App itself must also be installed on those repositories. This broadens the MCP server's repository access; each generated installation token is still scoped to the specific repository used by that operation. Use the literal `*` without a backslash.
 
+Alternatively, configure a fine-grained Personal Access Token instead of a GitHub App:
+
+```env
+GITHUB_PERSONAL_ACCESS_TOKEN=your_token
+```
+
+The aliases `GH_PERSONAL_ACCESS_TOKEN`, `GITHUB_TOKEN` and `GH_TOKEN` are also accepted. Give a fine-grained token access to the target repositories and the required permissions: **Contents: read/write** for clone/push, **Pull requests: write** for PR creation, and **Repository creation: write** for creating repositories. `GITHUB_ALLOWED_REPOSITORIES` is optional and enforced with PAT-only authentication. When both an App and PAT are configured, the App allowlist selects App access; the PAT can serve other repositories when the token itself grants access. Never commit the token or paste it into chat.
+
 The private key stays on the MCP service. The service mints short-lived GitHub installation tokens scoped to one allowlisted repository and only the operation's needed permissions. Tokens are passed to Daytona's Git API per operation; they are not embedded in the clone URL, returned to the agent, or saved as a Git remote credential. Keep the GitHub App private key in AWS Secrets Manager rather than committing it or pasting it into a chat.
 
 Configure the commit author identity in the **FastMCP Cloud service environment** (not only in the Daytona sandbox):
@@ -75,7 +83,7 @@ GIT_EMAIL=your-verified-github-email@example.com
 
 `commit_and_push` reads these variables automatically; the tool no longer accepts author identity as caller-supplied arguments. `create_pull_request` also checks that both variables are configured and instructs agents to create branch commits using that identity. GitHub still attributes the PR creator to the GitHub App installation because the PR is opened through the App's API token; GIT_USERNAME/GIT_EMAIL control the Git commit author, not the GitHub API actor. Use an email verified by GitHub (or the account's GitHub noreply address) for the commit to link to your profile.
 
-Use `check_github_repository_access(workspace_session)` to verify the credentials and repository access in the running MCP process without exposing secret values. `clone_repository(workspace_session)` explicitly clones or verifies the registered repo. If the workspace already has files, the repo is placed in a `repository` subdirectory so the existing content is preserved; the MCP session then targets that checkout. `open_project` also performs this verification automatically. Use `fork_github_repository(workspace_session)` to request a GitHub fork; GitHub creates forks asynchronously. Register the returned clone URL as a new project and open it before editing. The app needs Contents read/write for clone and push, Pull requests write to create PRs, and Repository creation write plus Contents read for forks. Use `commit_and_push` for selected new changes or `push_branch` for already-created commits; a shell `git push` does not use the MCP's temporary GitHub App token. Merge is a separate explicit tool call; repository branch protection and required reviews/checks remain enforced by GitHub.
+Use `check_github_repository_access(workspace_session)` to verify the credentials and repository access in the running MCP process without exposing secret values. Use `create_github_repository(workspace_session, name)` to create a new private repository with the PAT and register it to the current project. `clone_repository(workspace_session)` explicitly clones or verifies the registered repo. If the workspace already has files, the repo is placed in a `repository` subdirectory so the existing content is preserved; the MCP session then targets that checkout. `open_project` also performs this verification automatically. Use `fork_github_repository(workspace_session)` to request a GitHub fork; GitHub creates forks asynchronously. Register the returned clone URL as a new project and open it before editing. The app needs Contents read/write for clone and push, Pull requests write to create PRs, and Repository creation write plus Contents read for forks. Use `commit_and_push` for selected new changes or `push_branch` for already-created commits; a shell `git push` does not use the MCP's temporary GitHub App token. Merge is a separate explicit tool call; repository branch protection and required reviews/checks remain enforced by GitHub.
 
 The local server does not ask MCP clients for a token or OAuth login. Anyone who can reach the server (including anyone with an active public tunnel URL) can invoke its tools, so keep the URL private and stop the tunnel when finished. The app still limits file operations to Daytona workspaces; terminal commands run inside the selected Daytona sandbox.
 
@@ -109,7 +117,7 @@ For command monitoring, call `open_terminal_session` or run `execute_command`; t
 
 ## Tool catalog
 
-The MCP registers **146 tools**: the original project and file tools, Daytona infrastructure and workflow tools, GitHub repository diagnostics and operations, and Savira Nexus task-coordination tools. `TOOL_REFERENCE.md` lists the current tool descriptions and input schemas.
+The MCP registers **147 tools**: the original project and file tools, Daytona infrastructure and workflow tools, GitHub repository diagnostics and operations, and Savira Nexus task-coordination tools. `TOOL_REFERENCE.md` lists the current tool descriptions and input schemas.
 
 The original **40 registered tools** remain available. The server also registers these tool groups:
 

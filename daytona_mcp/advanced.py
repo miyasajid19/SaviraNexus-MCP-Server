@@ -288,29 +288,28 @@ Important behavior:
         return await resize_sandbox_impl(workspace_session, cpu, memory_gib, disk_gib, gpu, gpu_type)
 
     async def delete_sandbox_impl(workspace_session: str, confirm_sandbox_id: str) -> dict[str, Any]:
-        s = (await opened(workspace_session)).sandbox
+        opened_session = await opened(workspace_session)
+        s = opened_session.sandbox
+        project_id = opened_session.project_id
         if confirm_sandbox_id != s.id:
             raise ValueError("Deletion refused: confirm_sandbox_id must exactly match the sandbox ID")
         related_sessions = {token for token, session in runtime.sessions.items()
                             if session.sandbox.id == s.id}
-        active = []
-        for token in related_sessions:
-            commands = terminal.list_commands(token)["processes"] if token in terminal.sessions else []
-            active.extend(cmd["process_id"] for cmd in commands
-                          if cmd["status"] in {"running", "stopping"})
+        active = [
+            item["process_id"]
+            for item in manager.store.list_active_terminal_commands(project_id)
+        ]
         active_ptys = [item.session_id for item in state.ptys.values()
                        if item.workspace_session in related_sessions and item.status not in _PTY_TERMINAL_STATES]
         if active or active_ptys:
             raise ValueError("Stop active processes and PTYs before deleting the sandbox: " +
                              ", ".join([*active, *active_ptys]))
         await s.delete(timeout=120, wait=True)
-        project_id = (await opened(workspace_session)).project_id
         manager.store.clear_sandbox(project_id)
         manager.store.delete_project_workspace_sessions(project_id)
         for token, session in list(runtime.sessions.items()):
             if session.sandbox.id == s.id:
                 runtime.sessions.pop(token, None)
-                terminal.sessions.pop(token, None)
                 terminal._session_locks.pop(token, None)
         return {"sandbox_id": s.id, "deleted": True,
                 "note": "The project registration remains; opening it creates a fresh sandbox."}

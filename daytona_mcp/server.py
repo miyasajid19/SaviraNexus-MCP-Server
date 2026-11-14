@@ -111,7 +111,7 @@ def create_server(
     project_open_locks: dict[str, asyncio.Lock] = {}
     github = github_app or GitHubApp()
     edits = FileEditStore()
-    terminal = DaytonaTerminal()
+    terminal = DaytonaTerminal(store)
     advanced_cleanup = None
     advanced_has_active_ptys = lambda _sessions: False
 
@@ -121,7 +121,7 @@ def create_server(
             if session.project_id == project_id
         }
         return (
-            terminal.has_active_commands(workspace_sessions)
+            terminal.has_active_commands(project_id)
             or advanced_has_active_ptys(workspace_sessions)
         )
 
@@ -285,7 +285,10 @@ Important behavior:
                         details = details.replace(secret, "[REDACTED]")
                 details = details.replace(project["repo_url"], f"https://github.com/{repo}.git")
                 if "could not read Username" in details and not credentials:
-                    details += " Configure all four GITHUB_* variables in the environment of this MCP deployment for private repositories."
+                    details += (
+                        " Configure GITHUB_PERSONAL_ACCESS_TOKEN (or GITHUB_TOKEN/GH_TOKEN) "
+                        "with access to this repository, or configure all four GitHub App variables."
+                    )
                 raise RuntimeError(f"Daytona repository clone failed: {details[:800]}") from None
 
             try:
@@ -389,26 +392,85 @@ Important behavior:
         if not project or not project.get("repo_url"):
             raise ValueError("This project has no registered GitHub repository.")
         repo = parse_github_repository(project["repo_url"])
-        config_fields = {
-            "GITHUB_APP_ID": bool(github.app_id),
-            "GITHUB_INSTALLATION_ID": bool(github.installation_id),
-            "GITHUB_APP_PRIVATE_KEY": bool(github.private_key),
-            "GITHUB_ALLOWED_REPOSITORIES": bool(github.allowed_repositories),
-        }
-        missing = [key for key, present in config_fields.items() if not present]
+        missing = github.missing_configuration
         if missing:
             return {"repository": repo, "authenticated": False, "missing_variables": missing,
-                    "message": "These variables are missing from the running MCP process."}
+                    "auth_method": github.auth_mode_for_repository(repo),
+                    "message": "GitHub credentials are missing from the running MCP process."}
         try:
             token = await github.repo_token(repo)
             owner, name = repo.split("/", 1)
             data = await github.api_request("GET", f"https://api.github.com/repos/{quote(owner)}/{quote(name)}", token)
             return {"repository": data.get("full_name", repo), "authenticated": True,
                     "private": data.get("private"), "default_branch": data.get("default_branch"),
-                    "message": "GitHub App installation token successfully read this repository."}
+                    "auth_method": github.auth_mode_for_repository(repo),
+                    "message": "GitHub credentials successfully read this repository."}
         except Exception as exc:  # noqa: BLE001 - safe diagnostics only; tokens are never returned
             return {"repository": repo, "authenticated": False,
                     "error": str(exc)[:500], "message": "Token issuance or repository access failed."}
+
+    @mcp.tool
+    async def create_github_repository(
+        workspace_session: str, name: str, private: bool = True,
+        organization: str | None = None, description: str = "", auto_init: bool = True,
+    ) -> dict[str, Any]:
+        """Create a GitHub repository with a Personal Access Token and register it to this project.
+
+When to use: Create a new GitHub repository for the currently open project.
+
+Arguments:
+- workspace_session (str; required): Session token returned by open_project.
+- name (str; required): New repository name.
+- private (bool; optional; default=True): Create a private repository unless explicitly set false.
+- organization (str | None; optional): GitHub organization that should own the repository. Omit to use the PAT owner.
+- description (str; optional): Repository description.
+- auto_init (bool; optional; default=True): Initialize the repository with a README.
+
+Returns: Repository URL, visibility, and project registration details.
+
+Important behavior:
+- Requires GITHUB_PERSONAL_ACCESS_TOKEN, GITHUB_TOKEN, or GH_TOKEN with repository-creation permission.
+- The current project must not already have a registered GitHub repository.
+- The newly created repository is registered to this project for subsequent open_project/clone_repository calls."""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name or ""):
+            raise ValueError("name must be a valid GitHub repository name")
+        if organization is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,39}", organization):
+            raise ValueError("organization must be a valid GitHub account or organization name")
+        session = await runtime.get(workspace_session)
+        project = store.get_project(session.project_id)
+        if project and project.get("repo_url"):
+            raise ValueError(
+                "This project already has a registered GitHub repository. "
+                "Use a separate project or update its repository registration first."
+            )
+        token = github.require_personal_access_token()
+        endpoint = (
+            f"https://api.github.com/orgs/{quote(organization)}/repos"
+            if organization else "https://api.github.com/user/repos"
+        )
+        data = await github.api_request(
+            "POST", endpoint, token,
+            {
+                "name": name,
+                "private": bool(private),
+                "description": description,
+                "auto_init": bool(auto_init),
+            },
+        )
+        full_name = data.get("full_name")
+        clone_url = data.get("clone_url")
+        if not full_name or not clone_url:
+            raise RuntimeError("GitHub created a repository but did not return its full name and clone URL.")
+        default_branch = data.get("default_branch") or "main"
+        store.set_project_repository(session.project_id, clone_url, default_branch)
+        return {
+            "repository": full_name,
+            "private": data.get("private", bool(private)),
+            "url": data.get("html_url"),
+            "clone_url": clone_url,
+            "default_branch": default_branch,
+            "registered_to_project": session.project_id,
+        }
 
     @mcp.tool
     async def fork_github_repository(workspace_session: str, organization: str | None = None,
@@ -687,7 +749,7 @@ Returns: ToolResult. The result is the operation's structured outcome; inspect r
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
         s = await runtime.get(workspace_session)
-        await terminal.ensure_session(workspace_session, s.sandbox)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
         payload = {"workspace_session": workspace_session, "project_id": s.project_id,
                    "sandbox_id": s.sandbox.id}
         return ToolResult(content="Daytona terminal is ready. Commands started for this workspace will appear here.",
@@ -718,7 +780,9 @@ Important behavior:
         selected = SandboxWorkspace(s.sandbox, s.path)
         full_cwd = selected.validate_path(cwd)
         await ctx.report_progress(progress=0, total=1, message="Starting command in Daytona")
-        result = await terminal.start(workspace_session, s.sandbox, full_cwd, command, label)
+        result = await terminal.start(
+            workspace_session, s.sandbox, full_cwd, command, label, project_id=s.project_id,
+        )
         result.update({"workspace_session": workspace_session, "project_id": s.project_id,
                        "sandbox_id": s.sandbox.id})
         await ctx.report_progress(progress=1, total=1, message="Command started; live output is in the Daytona terminal panel")
@@ -739,13 +803,9 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
-        if workspace_session not in runtime.sessions:
-            return {
-                "processes": [],
-                "status": "stale_session",
-                "message": "This terminal panel belongs to an earlier server session. Open the project again.",
-            }
-        return terminal.list_commands(workspace_session)
+        s = await runtime.get(workspace_session)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
+        return await terminal.list_commands(workspace_session, s.sandbox)
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def terminal_ui_read_output(workspace_session: str, process_id: str,
@@ -766,8 +826,11 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
-        await runtime.get(workspace_session)
-        return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
+        s = await runtime.get(workspace_session)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
+        return await terminal.read_output(
+            workspace_session, process_id, s.sandbox, stdout_offset, stderr_offset, max_bytes,
+        )
 
     @mcp.tool(app=AppConfig(visibility=["app"]))
     async def terminal_ui_stop_process(workspace_session: str, process_id: str) -> dict[str, Any]:
@@ -801,8 +864,9 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
-        await runtime.get(workspace_session)
-        return terminal.status(workspace_session, process_id)
+        s = await runtime.get(workspace_session)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
+        return await terminal.status(workspace_session, process_id, s.sandbox)
 
     @mcp.tool
     async def get_process_output(workspace_session: str, process_id: str,
@@ -823,8 +887,11 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
-        await runtime.get(workspace_session)
-        return terminal.read_output(workspace_session, process_id, stdout_offset, stderr_offset, max_bytes)
+        s = await runtime.get(workspace_session)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
+        return await terminal.read_output(
+            workspace_session, process_id, s.sandbox, stdout_offset, stderr_offset, max_bytes,
+        )
 
     @mcp.tool
     async def terminate_process(workspace_session: str, process_id: str) -> dict[str, Any]:
@@ -860,8 +927,9 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an opaque bearer capability, stored in PostgreSQL as a SHA-256 token hash and valid for 7 days; keep it private and call open_project again if it expires or is revoked."""
-        await runtime.get(workspace_session)
-        return terminal.result(workspace_session, process_id, tail_chars)
+        s = await runtime.get(workspace_session)
+        await terminal.ensure_session(workspace_session, s.sandbox, s.project_id)
+        return await terminal.result(workspace_session, process_id, s.sandbox, tail_chars)
 
     @mcp.tool(app=_FILE_APP)
     async def propose_file_edit(workspace_session: str, file_path: str, proposed_content: str) -> ToolResult:

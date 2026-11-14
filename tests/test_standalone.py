@@ -357,14 +357,15 @@ async def test_tool_catalog_preserves_existing_tools_and_registers_capabilities(
     mcp, _store, _runtime = create_server(postgres_url)
     tools = await mcp.list_tools()
     names = {tool.name for tool in tools}
-    assert {"list_projects", "create_project", "open_project", "read_file", "execute_command"} <= names
+    assert {"list_projects", "create_project", "open_project", "read_file", "execute_command",
+            "create_github_repository"} <= names
     assert {
         "nexus_start_agent_session", "nexus_switch_task",
         "nexus_register_task", "nexus_create_ticket", "nexus_get_ticket",
         "nexus_get_task_control", "nexus_check_task_inbox", "nexus_reply_to_task_message",
         "nexus_release_sandbox",
     } <= names
-    assert len(tools) == 146
+    assert len(tools) == 147
     assert all(tool.description and isinstance(tool.parameters, dict) for tool in tools)
 
 
@@ -499,7 +500,11 @@ async def test_github_app_requests_repository_creation_permission_for_fork():
     }
 
 
-def test_github_repository_allowlist_and_embedded_credentials_checks():
+def test_github_repository_allowlist_and_embedded_credentials_checks(monkeypatch):
+    for key in (
+        "GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
     assert parse_github_repository("https://github.com/Acme/private-repo.git") == "acme/private-repo"
     assert parse_github_repository("git@github.com:Acme/private-repo.git") == "acme/private-repo"
     with pytest.raises(ValueError, match="credentials"):
@@ -594,3 +599,89 @@ async def test_workspace_session_is_rehydrated_from_postgres_by_another_runtime(
     assert store.get_workspace_session(token) is None
     with pytest.raises(ValueError, match="Invalid or expired workspace_session"):
         await first_runtime.get(token, touch_activity=False)
+
+
+
+@pytest.mark.asyncio
+async def test_personal_access_token_authenticates_private_repository_without_app_credentials(monkeypatch):
+    for key in ("GITHUB_APP_ID", "GITHUB_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    app = GitHubApp(
+        personal_access_token="ghp_test_token",
+        allowed_repositories="acme/private-repo",
+    )
+    assert app.configured is True
+    assert app.auth_mode == "personal_access_token"
+    assert await app.repo_token("Acme/Private-Repo", write_contents=True) == "ghp_test_token"
+    with pytest.raises(PermissionError, match="GITHUB_ALLOWED_REPOSITORIES"):
+        app.authorize_repository("acme/not-allowed")
+
+
+@pytest.mark.asyncio
+async def test_create_github_repository_uses_pat_and_registers_project(postgres_url):
+    seen = {}
+
+    async def respond(request):
+        import json
+        seen["method"] = request.method
+        seen["url"] = str(request.url)
+        seen["authorization"] = request.headers.get("Authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(201, json={
+            "full_name": "miyasajid19/new-private-repo",
+            "private": True,
+            "html_url": "https://github.com/miyasajid19/new-private-repo",
+            "clone_url": "https://github.com/miyasajid19/new-private-repo.git",
+            "default_branch": "main",
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        store = ProjectStore(postgres_url)
+        store.create_project("new-private-repo", "New private repo")
+        manager = DaytonaManager(store, FakeClient())
+        github = GitHubApp(personal_access_token="ghp_test_token", http_client=http)
+        mcp, _store, runtime = create_server(
+            postgres_url, manager=manager, github_app=github,
+        )
+        token, _opened = await runtime.open("new-private-repo")
+        result = await (await mcp.get_tool("create_github_repository")).fn(
+            token, "new-private-repo", True,
+        )
+
+    assert seen["method"] == "POST"
+    assert seen["url"] == "https://api.github.com/user/repos"
+    assert seen["authorization"] == "Bearer ghp_test_token"
+    assert seen["body"]["private"] is True
+    assert result["repository"] == "miyasajid19/new-private-repo"
+    assert result["registered_to_project"] == "new-private-repo"
+    assert store.get_project("new-private-repo")["repo_url"] == result["clone_url"]
+
+
+@pytest.mark.asyncio
+async def test_personal_access_token_falls_back_for_repo_outside_app_allowlist():
+    app = GitHubApp(
+        app_id="123",
+        installation_id="456",
+        private_key="test-private-key",
+        allowed_repositories="acme/app-allowed",
+        personal_access_token="ghp_fallback_token",
+    )
+    assert app.auth_mode_for_repository("acme/app-allowed") == "github_app"
+    assert app.auth_mode_for_repository("acme/private-repo") == "personal_access_token"
+    assert await app.repo_token("acme/private-repo") == "ghp_fallback_token"
+
+
+@pytest.mark.parametrize(
+    "env_name",
+    ("GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"),
+)
+def test_personal_access_token_environment_variable_aliases(monkeypatch, env_name):
+    for key in (
+        "GITHUB_APP_ID", "GITHUB_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY",
+        "GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(env_name, "ghp_environment_token")
+    app = GitHubApp()
+    assert app.personal_access_token == "ghp_environment_token"
+    assert app.auth_mode == "personal_access_token"

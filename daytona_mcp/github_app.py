@@ -15,6 +15,7 @@ class GitHubApp:
 
     def __init__(self, *, app_id: str | None = None, installation_id: str | None = None,
                  private_key: str | None = None, allowed_repositories: str | None = None,
+                 personal_access_token: str | None = None,
                  http_client: httpx.AsyncClient | None = None):
         self.app_id = app_id or os.getenv("GITHUB_APP_ID", "")
         self.installation_id = installation_id or os.getenv("GITHUB_INSTALLATION_ID", "")
@@ -23,22 +24,71 @@ class GitHubApp:
         configured = allowed_repositories if allowed_repositories is not None else os.getenv("GITHUB_ALLOWED_REPOSITORIES", "")
         self.allowed_repositories = {item.strip().lower() for item in configured.split(",") if item.strip()}
         self.allow_all_repositories = "*" in self.allowed_repositories
+        self.personal_access_token = (
+            personal_access_token
+            or os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "")
+            or os.getenv("GH_PERSONAL_ACCESS_TOKEN", "")
+            or os.getenv("GITHUB_TOKEN", "")
+            or os.getenv("GH_TOKEN", "")
+        ).strip()
         self._http = http_client
 
     @property
-    def configured(self) -> bool:
+    def app_configured(self) -> bool:
         return bool(self.app_id and self.installation_id and self.private_key and self.allowed_repositories)
+
+    @property
+    def configured(self) -> bool:
+        return self.app_configured or bool(self.personal_access_token)
+
+    @property
+    def auth_mode(self) -> str:
+        if self.app_configured:
+            return "github_app"
+        if self.personal_access_token:
+            return "personal_access_token"
+        return "none"
+
+    @property
+    def missing_configuration(self) -> list[str]:
+        if self.configured:
+            return []
+        app_values = {
+            "GITHUB_APP_ID": self.app_id,
+            "GITHUB_INSTALLATION_ID": self.installation_id,
+            "GITHUB_APP_PRIVATE_KEY": self.private_key,
+            "GITHUB_ALLOWED_REPOSITORIES": self.allowed_repositories,
+        }
+        if any(app_values.values()):
+            return [name for name, value in app_values.items() if not value]
+        return ["GITHUB_PERSONAL_ACCESS_TOKEN (or GH_PERSONAL_ACCESS_TOKEN/GITHUB_TOKEN/GH_TOKEN) or complete GitHub App configuration"]
+
+    def auth_mode_for_repository(self, repository: str) -> str:
+        normalized = repository.strip().lower()
+        if self.app_configured and (self.allow_all_repositories or normalized in self.allowed_repositories):
+            return "github_app"
+        if self.personal_access_token:
+            return "personal_access_token"
+        return "none"
 
     def authorize_repository(self, repository: str) -> str:
         normalized = repository.strip().lower()
         parts = normalized.split("/")
         if len(parts) != 2 or any(not part or part in {".", ".."} for part in parts):
             raise ValueError("repository must use owner/name format")
-        if not self.allow_all_repositories and normalized not in self.allowed_repositories:
-            raise PermissionError(f"Repository {repository} is not in GITHUB_ALLOWED_REPOSITORIES.")
-        if not self.configured:
-            raise RuntimeError("GitHub App is not configured; set its App ID, installation ID, private key, and repository allowlist.")
-        return normalized
+        if self.auth_mode_for_repository(normalized) != "none":
+            if (
+                not self.app_configured and self.personal_access_token and self.allowed_repositories
+                and not self.allow_all_repositories and normalized not in self.allowed_repositories
+            ):
+                raise PermissionError(f"Repository {repository} is not in GITHUB_ALLOWED_REPOSITORIES.")
+            return normalized
+        if self.app_configured:
+            raise PermissionError(
+                f"Repository {repository} is not in GITHUB_ALLOWED_REPOSITORIES and no Personal Access Token is configured."
+            )
+        missing = ", ".join(self.missing_configuration)
+        raise RuntimeError(f"GitHub authentication is not configured; set {missing}.")
 
     def _app_jwt(self) -> str:
         now = int(time.time())
@@ -69,12 +119,23 @@ class GitHubApp:
     async def repo_token(self, repository: str, *, write_contents: bool = False,
                          write_pull_requests: bool = False,
                          create_repositories: bool = False) -> str:
+        normalized = self.authorize_repository(repository)
+        if self.auth_mode_for_repository(normalized) != "github_app":
+            return self.personal_access_token
         permissions = {"contents": "write" if write_contents else "read"}
         if write_pull_requests:
             permissions["pull_requests"] = "write"
         if create_repositories:
             permissions["repository_creation"] = "write"
-        return await self.installation_token(repository, permissions)
+        return await self.installation_token(normalized, permissions)
+
+    def require_personal_access_token(self) -> str:
+        if not self.personal_access_token:
+            raise RuntimeError(
+                "GitHub repository creation requires GITHUB_PERSONAL_ACCESS_TOKEN "
+                "(or GH_PERSONAL_ACCESS_TOKEN/GITHUB_TOKEN/GH_TOKEN) with repository creation permission."
+            )
+        return self.personal_access_token
 
     async def api_request(self, method: str, url: str, token: str,
                           body: dict[str, Any] | None = None) -> dict[str, Any]:

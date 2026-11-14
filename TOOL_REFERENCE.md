@@ -4217,6 +4217,28 @@ Check whether the running MCP process can authenticate to the project's register
 }
 ```
 
+## `create_github_repository`
+
+Create a new private or public GitHub repository with a Personal Access Token and register it to the currently open project. The project must not already have a registered repository.
+
+**Input schema**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "auto_init": {"default": true, "type": "boolean"},
+    "description": {"default": "", "type": "string"},
+    "name": {"type": "string"},
+    "organization": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null},
+    "private": {"default": true, "type": "boolean"},
+    "workspace_session": {"type": "string"}
+  },
+  "required": ["workspace_session", "name"],
+  "type": "object"
+}
+```
+
 ## `fork_github_repository`
 
 Request a GitHub fork of the repository registered to this project. Fork creation is asynchronous.
