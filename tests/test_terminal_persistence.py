@@ -3,7 +3,33 @@ from __future__ import annotations
 import pytest
 
 from daytona_mcp.store import ProjectStore
-from daytona_mcp.terminal import DaytonaTerminal
+from daytona_mcp.terminal import (
+    DaytonaTerminal,
+    git_identity_config_command,
+    git_identity_environment_prefix,
+)
+
+
+def test_git_identity_config_command_sets_global_name_and_email_safely():
+    command = git_identity_config_command(("Miya Sajid 19", "miyasajid19@example.com"))
+    assert command == (
+        "git config --global user.name 'Miya Sajid 19' && "
+        "git config --global user.email miyasajid19@example.com"
+    )
+
+
+def test_terminal_git_identity_prefix_sets_author_and_committer_safely():
+    prefix = git_identity_environment_prefix(("Miya Sajid 19", "miyasajid19@example.com"))
+    assert "export GIT_AUTHOR_NAME='Miya Sajid 19'" in prefix
+    assert "export GIT_AUTHOR_EMAIL=miyasajid19@example.com" in prefix
+    assert "export GIT_COMMITTER_NAME='Miya Sajid 19'" in prefix
+    assert "export GIT_COMMITTER_EMAIL=miyasajid19@example.com" in prefix
+    assert git_identity_environment_prefix(None) == ""
+
+
+def test_terminal_git_identity_prefix_rejects_multiline_values():
+    with pytest.raises(ValueError, match="single line"):
+        git_identity_environment_prefix(("Miya\nSajid", "miyasajid19@example.com"))
 
 
 class FakeProcess:

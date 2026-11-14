@@ -26,10 +26,10 @@ class GitHubApp:
         self.allow_all_repositories = "*" in self.allowed_repositories
         self.personal_access_token = (
             personal_access_token
+            or os.getenv("GH_TOKEN", "")
             or os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "")
             or os.getenv("GH_PERSONAL_ACCESS_TOKEN", "")
             or os.getenv("GITHUB_TOKEN", "")
-            or os.getenv("GH_TOKEN", "")
         ).strip()
         self._http = http_client
 
@@ -61,7 +61,7 @@ class GitHubApp:
         }
         if any(app_values.values()):
             return [name for name, value in app_values.items() if not value]
-        return ["GITHUB_PERSONAL_ACCESS_TOKEN (or GH_PERSONAL_ACCESS_TOKEN/GITHUB_TOKEN/GH_TOKEN) or complete GitHub App configuration"]
+        return ["GH_TOKEN (or GITHUB_PERSONAL_ACCESS_TOKEN/GH_PERSONAL_ACCESS_TOKEN/GITHUB_TOKEN) or complete GitHub App configuration"]
 
     def auth_mode_for_repository(self, repository: str) -> str:
         normalized = repository.strip().lower()
@@ -132,10 +132,20 @@ class GitHubApp:
     def require_personal_access_token(self) -> str:
         if not self.personal_access_token:
             raise RuntimeError(
-                "GitHub repository creation requires GITHUB_PERSONAL_ACCESS_TOKEN "
-                "(or GH_PERSONAL_ACCESS_TOKEN/GITHUB_TOKEN/GH_TOKEN) with repository creation permission."
+                "This GitHub operation requires GH_TOKEN (or a supported personal-access-token alias) "
+                "with the required repository permissions."
             )
         return self.personal_access_token
+
+    def require_user_token(self, repository: str) -> str:
+        """Require the user's PAT for account-attributed GitHub operations.
+
+        Git author name/email are independent of GitHub API authentication.
+        Using a PAT here ensures pushes, pull requests and merges are attributed
+        to the personal account that owns that token, not the GitHub App bot.
+        """
+        self.authorize_repository(repository)
+        return self.require_personal_access_token()
 
     async def api_request(self, method: str, url: str, token: str,
                           body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -159,7 +169,7 @@ def configured_git_identity() -> tuple[str, str]:
     if missing:
         raise RuntimeError(
             "Git author identity is not configured; set " + " and ".join(missing)
-            + " in the FastMCP Cloud environment."
+            + " in the MCP server environment (or its local .env file)."
         )
     if "\n" in name or "\r" in name or "\n" in email or "\r" in email:
         raise ValueError("GIT_USERNAME and GIT_EMAIL must each be a single line.")

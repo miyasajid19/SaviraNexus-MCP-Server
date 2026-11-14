@@ -671,6 +671,42 @@ async def test_personal_access_token_falls_back_for_repo_outside_app_allowlist()
     assert await app.repo_token("acme/private-repo") == "ghp_fallback_token"
 
 
+def test_user_actions_require_pat_even_when_github_app_is_configured(monkeypatch):
+    for key in (
+        "GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    app = GitHubApp(
+        app_id="123",
+        installation_id="456",
+        private_key="test-private-key",
+        allowed_repositories="acme/private-repo",
+        personal_access_token="ghp_user_account",
+    )
+    assert app.require_user_token("acme/private-repo") == "ghp_user_account"
+
+    app_only = GitHubApp(
+        app_id="123",
+        installation_id="456",
+        private_key="test-private-key",
+        allowed_repositories="acme/private-repo",
+    )
+    with pytest.raises(RuntimeError, match="requires GH_TOKEN"):
+        app_only.require_user_token("acme/private-repo")
+
+
+def test_gh_token_takes_precedence_for_personal_account_actions(monkeypatch):
+    for key in (
+        "GITHUB_APP_ID", "GITHUB_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY",
+        "GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GH_TOKEN", "ghp_primary_user_token")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_legacy_token")
+    app = GitHubApp()
+    assert app.require_user_token("miyasajid19/private-repo") == "ghp_primary_user_token"
+
+
 @pytest.mark.parametrize(
     "env_name",
     ("GITHUB_PERSONAL_ACCESS_TOKEN", "GH_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"),
