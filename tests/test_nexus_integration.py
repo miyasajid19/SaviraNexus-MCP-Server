@@ -274,3 +274,48 @@ async def test_nexus_api_starts_sessions_switches_tasks_and_scopes_messages():
     assert seen[2][2]["agent_session_id"] == "chat-session-1"
     assert seen[3][0:2] == ("POST", "/api/v1/agent/tasks/task-123/messages")
     assert seen[3][2]["agent_session_id"] == "chat-session-1"
+
+
+@pytest.mark.asyncio
+async def test_nexus_register_task_awaits_workspace_runtime_before_reading_sandbox():
+    from types import SimpleNamespace
+
+    registered = {}
+
+    class FakeManager:
+        store = object()
+
+    class FakeNexusAPI:
+        async def register_task(self, **kwargs):
+            registered.update(kwargs)
+            return {"id": "task-registered"}
+
+    mcp, _store, runtime = create_server("unused", manager=FakeManager(), nexus_api=FakeNexusAPI())
+
+    async def fake_get(workspace_session, *, touch_activity=True):
+        assert workspace_session == "workspace-token"
+        assert touch_activity is False
+        return SimpleNamespace(
+            project_id="testing-files",
+            sandbox=SimpleNamespace(id="sandbox-123"),
+            path="/home/daytona/projects/testing-files",
+        )
+
+    runtime.get = fake_get
+    tool = await mcp.get_tool("nexus_register_task")
+    assert tool is not None
+    await tool.run({
+        "workspace_session": "workspace-token",
+        "title": "testing-files",
+        "description": "Regression test for async workspace lookup.",
+        "agent_id": "chatgpt",
+    })
+
+    assert registered == {
+        "title": "testing-files",
+        "description": "Regression test for async workspace lookup.",
+        "agent_id": "chatgpt",
+        "sandbox_external_id": "sandbox-123",
+        "sandbox_display_name": "testing-files sandbox",
+        "sandbox_workspace_path": "/home/daytona/projects/testing-files",
+    }

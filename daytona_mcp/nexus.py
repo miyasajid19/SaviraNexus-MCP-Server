@@ -502,7 +502,7 @@ Returns: dict[str, Any]. The result is the operation's structured outcome; inspe
 Important behavior:
 - Session scope: workspace_session must come from open_project and must be reused exactly. It is an ephemeral MCP-session capability, not a project ID or sandbox ID; if invalid/stale, call open_project again.
 - Savira Nexus workflow: use the task_id associated with this workspace. Ticket, inbox, and voice-message tools operate on that task's operator-intervention channel; poll control/message tools when waiting for a human."""
-        session = runtime.get(workspace_session, touch_activity=False)
+        session = await runtime.get(workspace_session, touch_activity=False)
         return await api.register_task(
             title=title,
             description=description,
